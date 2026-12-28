@@ -8,3 +8,6 @@ Data/
 *.db
 *.db-wal
 *.db-shm
+dist_one/
+build_one/
+*.exe
