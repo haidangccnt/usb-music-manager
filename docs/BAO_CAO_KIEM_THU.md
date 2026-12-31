@@ -2,7 +2,7 @@
 
 Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → sắp xếp → xuất USB" (theo thỏa thuận thu gọn).
 
-## Đã kiểm tra thành công (18 bài kiểm thử tự động + kiểm tra thủ công)
+## Đã kiểm tra thành công (43 bài kiểm thử tự động + kiểm tra thủ công)
 
 | Hạng mục | Kết quả |
 |---|---|
@@ -15,7 +15,7 @@ Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → s�
 | Quét gia tăng (chỉ bài mới); bài bị xóa khỏi nguồn được đánh dấu thiếu; hủy quét an toàn | Đạt |
 | Nguồn bị di chuyển/xóa: báo thiếu, bài vẫn nằm trong danh sách, xuất bỏ qua và liệt kê lý do | Đạt |
 | File nén và thư mục nguồn không bị thay đổi sau quét và xuất (so sánh mã băm) | Đạt |
-| Tạo/lưu/mở lại danh sách; nhiều danh sách độc lập; thứ tự giữ nguyên sau khi đóng mở lại | Đạt |
+| Danh sách xuất tự lưu và mở lại đúng thứ tự; chỉ còn một danh sách xuất (không còn tạo/đổi tên/nhân bản/xóa danh sách) | Đạt |
 | Chèn, xóa, đưa lên đầu/xuống cuối/lên/xuống nhiều bài giữ thứ tự tương đối | Đạt |
 | Xuất đúng thứ tự và đánh số liên tục; bài lặp lại; xuất 1.200 bài đúng thứ tự và đúng nội dung từng file | Đạt |
 | Hủy khi đang xuất: `PLAY` cũ còn nguyên, không còn thư mục dở dang | Đạt |
@@ -27,6 +27,19 @@ Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → s�
 | Mở từ USB (giả lập): tự thêm file nén và thư mục nhạc, bỏ qua `PLAY` và thư mục phần mềm, không hỏi; gỡ nguồn rồi mở lại không bị thêm lại | Đạt (USB giả lập bằng thư mục) |
 | Tự cập nhật đường dẫn nguồn khi USB đổi ký tự ổ | Đạt (giả lập) |
 | Cây Nguồn › thư mục con (cả file nén); kéo hoặc chuột phải cả thư mục vào Danh sách xuất (nhấp đúp chỉ mở/đóng, không tự thêm), thứ tự tự nhiên, không trùng bài; thư mục có ký tự `% _ [ ]` | Đạt (kiểm tra bằng mã, chưa kéo chuột thật) |
+| Quét file nén: ghi ngay danh sách bài theo tên file, đọc tag ở nền; hủy giữa chừng vẫn dùng được và lần sau đọc tiếp; không đếm bài hai lần | Đạt |
+| Mở lại từ USB khi nguồn đã có (hoặc dở dang): dòng trạng thái không bị kẹt; nguồn chưa quét xong được quét tiếp; nguồn 0 bài hiện lý do | Đạt |
+| Thanh tiến độ và nút Hủy ở giai đoạn dò nhạc trên USB; hủy thì không tự thêm nguồn | Đạt |
+| Xuất ngay khi còn đọc tag ở nền (tự tạm dừng việc đọc) | Đạt |
+| Nhấp đúp thư mục ở cây chỉ mở/đóng, không tự thêm bài; thêm bằng kéo thả hoặc chuột phải | Đạt |
+| Xuất nhiều nhóm (60 bài, giải nén nền): đúng thứ tự và nội dung; lỗi giữa chừng và hủy dọn sạch thư mục tạm, không còn luồng chạy ngầm, `PLAY` cũ còn nguyên | Đạt |
+| Xem đã xuất: liệt kê file trong `PLAY` theo thứ tự, bỏ qua file ẩn của phần mềm | Đạt |
+| Cập nhật nhanh: chỉ thêm vào cuối (chỉ chép bài mới, file cũ không bị ghi lại); bỏ/chèn/đổi thứ tự (đánh số lại đúng, đúng nội dung); không có gì đổi thì không chép; từ chối khi `PLAY` chưa có danh mục | Đạt |
+| Cập nhật nhanh bị hủy hoặc lỗi ghi giữa chừng: các bài trên USB giữ nguyên | Đạt (mô phỏng) |
+| Cập nhật nhanh bị ngắt đúng lúc đổi tên: lần sau làm nốt theo nhật ký | Đạt (mô phỏng) |
+| Mở từ USB: tự nạp danh sách xuất từ nội dung `PLAY`; nút Lấy từ USB; hộp thoại xuất hiện lựa chọn cập nhật nhanh và chạy được | Đạt (USB giả lập bằng thư mục) |
+| Hiển thị: dòng đang chọn nổi rõ ở danh sách xuất, bảng, cây (kiểm tra bằng ảnh chụp); cột Tên đủ rộng, Album và Nguồn ẩn mặc định | Đạt |
+| Bản zip và bản exe một file (onefile) chạy khi PATH chỉ có `System32`; selftest thoát mã 0; cửa sổ mở được (zip khoảng 4 giây, onefile khoảng 6 giây) | Đạt |
 | Nhận diện đuôi các định dạng yêu cầu (MP3, AAC, M4A, OGG, Opus, WMA, FLAC, ALAC, WAV, AIFF, PCM, DSD, AMR, MIDI, AC3, DTS…) | Đạt |
 | Exe đóng gói chạy khi PATH chỉ có `System32` (không Python, không 7-Zip hệ thống); dữ liệu nằm cạnh exe; cửa sổ mở được | Đạt |
 
@@ -41,3 +54,8 @@ Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → s�
 - Phần mềm kiểm tra định dạng loa hỗ trợ bằng danh sách mặc định chung (mp3, wav, flac, m4a, aac, ogg, wma), chỉ để cảnh báo; không phải thông số của riêng thiết bị nào.
 - Quét lần đầu một file 7Z/RAR dạng solid lớn có thể chậm.
 - Giao diện đã kiểm tra bằng ảnh chụp và test tự động, chưa kiểm tra thao tác kéo thả bằng chuột thật.
+- **Cập nhật nhanh và thứ tự ghi trên USB:** chỉ thêm bài vào cuối thì thứ tự ghi vẫn đúng. Khi bỏ, chèn hoặc đổi thứ tự, tên file đúng số nhưng thứ tự ghi trong bảng thư mục USB có thể không khớp; loa phát theo thứ tự ghi có thể phát lệch (hộp thoại có cảnh báo; chọn Xuất lại toàn bộ để chắc chắn). Chưa kiểm chứng trên USB và loa thật.
+- **Cập nhật nhanh cần file danh mục** `.usbmm_manifest.json` do phần mềm ghi trong `PLAY`. Thư mục `PLAY` xuất từ phiên bản/cách khác không có danh mục nên cần xuất toàn bộ một lần. Nạp danh sách từ USB chỉ khớp được các bài có nguồn trong thư viện (khớp theo tên nguồn, đường dẫn trong nguồn và dung lượng).
+- **Tốc độ xuất:** việc giải nén nhóm kế tiếp ở nền và ép ghi song song được đo trên ổ SSD (100 bài, 165 MB): chênh lệch nằm trong mức nhiễu của máy (khoảng 4 giây cho cả hai cách). Lợi ích trên USB thật chưa được đo; tốc độ ghi của chính USB vẫn là giới hạn chính.
+- **Quét file nén:** bước đọc tag (ca sĩ, thời lượng) phải giải nén tạm; với RAR/7Z dạng solid lớn trên USB chậm bước này khá lâu (danh sách bài hiện ngay, xuất không phải chờ). Quét RAR chứa nhạc thật chưa được kiểm thử.
+- **Bản onefile** giải nén vào thư mục tạm mỗi lần mở (mở chậm hơn bản zip vài giây). Exe chưa ký số nên Windows SmartScreen có thể cảnh báo ở lần mở đầu.
