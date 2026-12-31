@@ -26,7 +26,7 @@ Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → s�
 | USB chứa file exe được chọn sẵn làm đích; vẫn đổi được | Đạt (kiểm tra bằng danh sách ổ giả lập) |
 | Mở từ USB (giả lập): tự thêm file nén và thư mục nhạc, bỏ qua `PLAY` và thư mục phần mềm, không hỏi; gỡ nguồn rồi mở lại không bị thêm lại | Đạt (USB giả lập bằng thư mục) |
 | Tự cập nhật đường dẫn nguồn khi USB đổi ký tự ổ | Đạt (giả lập) |
-| Cây Nguồn › thư mục con (cả file nén); kéo / nhấp đúp cả thư mục vào Danh sách xuất, thứ tự tự nhiên, không trùng bài; thư mục có ký tự `% _ [ ]` | Đạt (kiểm tra bằng mã, chưa kéo chuột thật) |
+| Cây Nguồn › thư mục con (cả file nén); kéo hoặc chuột phải cả thư mục vào Danh sách xuất (nhấp đúp chỉ mở/đóng, không tự thêm), thứ tự tự nhiên, không trùng bài; thư mục có ký tự `% _ [ ]` | Đạt (kiểm tra bằng mã, chưa kéo chuột thật) |
 | Nhận diện đuôi các định dạng yêu cầu (MP3, AAC, M4A, OGG, Opus, WMA, FLAC, ALAC, WAV, AIFF, PCM, DSD, AMR, MIDI, AC3, DTS…) | Đạt |
 | Exe đóng gói chạy khi PATH chỉ có `System32` (không Python, không 7-Zip hệ thống); dữ liệu nằm cạnh exe; cửa sổ mở được | Đạt |
 

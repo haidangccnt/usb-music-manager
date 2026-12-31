@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, Signal
 import re
 
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                QSplitter, QTableView, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -185,7 +185,9 @@ class MainWindow(QMainWindow):
         self.tree.setToolTip("Nguồn và thư mục con. Kéo cả nguồn / thư mục sang Danh sách xuất để thêm toàn bộ bài bên trong "
                              "(hoặc nhấp đúp).")
         self.tree.currentItemChanged.connect(self.on_node_changed)
-        self.tree.itemDoubleClicked.connect(self.add_node)
+        # Nhấp đúp chỉ mở/đóng thư mục (không tự thêm bài). Thêm cả thư mục: kéo thả hoặc chuột phải.
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.tree_menu)
 
         self.model = LibraryModel()
         self.table = QTableView()
@@ -378,6 +380,14 @@ class MainWindow(QMainWindow):
         if ids:
             self.insert_tracks(ids, self.list.count())
             self.list.scrollToBottom()
+
+    def tree_menu(self, pos):
+        item = self.tree.itemAt(pos)
+        if item is None or item.data(0, Qt.UserRole)[0] is None:
+            return
+        m = QMenu(self)
+        m.addAction("➜ Thêm cả thư mục này vào cuối danh sách xuất", lambda: self.add_node(item))
+        m.exec(self.tree.viewport().mapToGlobal(pos))
 
     def refresh_library(self):
         sid, prefix = self.cur_node
@@ -793,8 +803,15 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Danh sách trống", "Hãy thêm bài vào danh sách xuất trước.")
             return
         if self.scan_worker is not None:
-            QMessageBox.information(self, "Đang quét", "Hãy đợi quét xong hoặc bấm Hủy trước khi xuất.")
-            return
+            # Danh sách bài đã có sẵn trong thư viện, chỉ còn đọc thông tin chi tiết (ca sĩ, thời lượng):
+            # tạm dừng để xuất ngay; lần mở sau phần mềm tự đọc tiếp.
+            self.scan_worker.cancel()
+            self.scan_worker.wait(8000)
+            QApplication.processEvents()
+            if self.scan_worker is not None:
+                QMessageBox.information(self, "Đang quét", "Phần mềm chưa dừng kịp việc quét, hãy thử lại sau vài giây.")
+                return
+            self.sb_label.setText("Đã tạm dừng đọc thông tin chi tiết để xuất; sẽ đọc tiếp ở lần mở sau.")
         tracks = self.db.tracks_by_ids(ids)
         ExportDialog(self, tracks).exec()
 

@@ -278,3 +278,39 @@ def test_name_column_is_wide_enough(app, tmp_path):
     assert h.sectionSize(0) >= 220, h.sectionSize(0)
     assert w.table.isColumnHidden(2)           # Album ẩn mặc định
     w.close()
+
+
+def test_tree_double_click_does_not_add_songs(app, tmp_path):
+    from usbmm.ui.main_window import MainWindow
+    src = tmp_path / "S"
+    make_wav(src / "A" / "a.wav", 0.2)
+    make_wav(src / "B" / "b.wav", 0.2)
+    db = Database(tmp_path / "lib.db")
+    scanner.scan_source(db, db.add_source(str(src), "folder"))
+    w = MainWindow(db)
+    node = w.tree.topLevelItem(0).child(0).child(0)
+    w.tree.itemDoubleClicked.emit(node, 0)                 # nhấp đúp để mở thư mục
+    assert w.list.count() == 0                              # không được tự thêm bài
+    w.add_node(node)                                        # thêm chủ động (kéo thả / chuột phải)
+    assert w.list.count() == 1
+
+
+def test_export_not_blocked_by_background_tag_reading(app, tmp_path, monkeypatch):
+    from usbmm.ui import main_window as mw
+    src = tmp_path / "S"
+    make_wav(src / "a.wav", 0.2)
+    db = Database(tmp_path / "lib.db")
+    scanner.scan_source(db, db.add_source(str(src), "folder"))
+    w = mw.MainWindow(db)
+    w.insert_tracks([t.id for t in db.search("")], 0)
+
+    class FakeScan:
+        cancelled = False
+        def cancel(self): self.cancelled = True
+        def wait(self, ms): w.scan_worker = None          # luồng quét dừng sau khi bị hủy
+    fake = FakeScan()
+    w.scan_worker = fake
+    opened = []
+    monkeypatch.setattr(mw, "ExportDialog", lambda win, tracks: type("D", (), {"exec": lambda s: opened.append(len(tracks))})())
+    w.export_dialog()
+    assert fake.cancelled and opened == [1]                # đã tạm dừng đọc chi tiết và mở hộp thoại xuất
