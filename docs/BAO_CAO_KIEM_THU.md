@@ -2,7 +2,7 @@
 
 Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → sắp xếp → xuất USB" (theo thỏa thuận thu gọn).
 
-## Đã kiểm tra thành công (43 bài kiểm thử tự động + kiểm tra thủ công)
+## Đã kiểm tra thành công (44 bài kiểm thử tự động + kiểm tra thủ công)
 
 | Hạng mục | Kết quả |
 |---|---|
@@ -33,7 +33,8 @@ Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → s�
 | Xuất ngay khi còn đọc tag ở nền (tự tạm dừng việc đọc) | Đạt |
 | Nhấp đúp thư mục ở cây chỉ mở/đóng, không tự thêm bài; thêm bằng kéo thả hoặc chuột phải | Đạt |
 | Xuất nhiều nhóm (60 bài, giải nén nền): đúng thứ tự và nội dung; lỗi giữa chừng và hủy dọn sạch thư mục tạm, không còn luồng chạy ngầm, `PLAY` cũ còn nguyên | Đạt |
-| Xem đã xuất: liệt kê file trong `PLAY` theo thứ tự, bỏ qua file ẩn của phần mềm | Đạt |
+| Chọn USB ngay trong cột Danh sách xuất; đổi USB thì danh sách = nội dung `PLAY` (hỏi trước khi thay danh sách đang soạn; USB chưa có `PLAY` thì giữ danh sách); hộp thoại xuất lấy sẵn USB đang chọn; sau khi xuất danh sách đồng bộ theo `PLAY` | Đạt (USB giả lập) |
+| Nhận diện thư mục `PLAY` xuất bằng bản cũ (không có danh mục) theo dung lượng + tên bài, ghi danh mục; file lạ không bị đụng tới | Đạt |
 | Cập nhật nhanh: chỉ thêm vào cuối (chỉ chép bài mới, file cũ không bị ghi lại); bỏ/chèn/đổi thứ tự (đánh số lại đúng, đúng nội dung); không có gì đổi thì không chép; từ chối khi `PLAY` chưa có danh mục | Đạt |
 | Cập nhật nhanh bị hủy hoặc lỗi ghi giữa chừng: các bài trên USB giữ nguyên | Đạt (mô phỏng) |
 | Cập nhật nhanh bị ngắt đúng lúc đổi tên: lần sau làm nốt theo nhật ký | Đạt (mô phỏng) |

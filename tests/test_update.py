@@ -225,7 +225,6 @@ def test_export_dialog_fast_update_flow(db, tmp_path, monkeypatch):
     monkeypatch.setattr(dialogs.exporter, "list_drives", lambda: [])
     monkeypatch.setattr(dialogs.QMessageBox, "question", lambda *a, **k: dialogs.QMessageBox.Yes)
     monkeypatch.setattr(dialogs.QMessageBox, "information", lambda *a, **k: None)
-    monkeypatch.setattr(dialogs.ExportedDialog, "exec", lambda self: 0)
     w = MainWindow(db)
     d = dialogs.ExportDialog(w, [by["B1"], by["B2"], by["B3"], by["B4"], by["B5"]])
     d.custom_root = usb
@@ -238,4 +237,55 @@ def test_export_dialog_fast_update_flow(db, tmp_path, monkeypatch):
     d.start()
     _pump(app, 20, lambda: d.worker is None)
     assert files(usb) == ["001 - B1.wav", "002 - B2.wav", "003 - B3.wav", "004 - B4.wav", "005 - B5.wav"]
+    # sau khi xuất, danh sách bên phải = đúng các file đang có trong PLAY (không mở cửa sổ nào khác)
+    assert [w.tcache[i].shown_title for i in w.current_ids()] == ["B1", "B2", "B3", "B4", "B5"]
     d.close()
+
+
+def test_load_from_folder_recognises_folder_exported_by_old_version(lib, db, tmp_path):
+    """PLAY xuất bằng bản cũ (không có danh mục): nhận diện theo dung lượng + tên bài, rồi ghi danh mục để cập nhật nhanh."""
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by["B2"], by["B5"], by["B1"]], usb)
+    (usb / "PLAY" / manifest.MANIFEST).unlink()                      # giả lập bản cũ
+    (usb / "PLAY" / "999 - la.mp3").write_bytes(b"khong co trong thu vien")
+    tracks, unmatched = update.load_from_folder(db, usb, "PLAY")
+    assert [t.shown_title for t in tracks] == ["B2", "B5", "B1"] and unmatched == 1
+    assert manifest.read_manifest(usb / "PLAY") is not None          # đã ghi danh mục
+    res, prov = upd([by["B2"], by["B5"], by["B1"], by["B3"]], usb)   # thêm 1 bài vào cuối: chỉ chép bài mới
+    assert res.status == "ok" and prov.seen == ["B3"]
+    assert (usb / "PLAY" / "999 - la.mp3").exists()                  # file lạ không bị đụng tới
+
+
+def test_device_selector_in_export_panel(db, tmp_path, monkeypatch):
+    from pathlib import Path as P
+    from usbmm import exporter as ex
+    from usbmm.ui import main_window as mw, dialogs
+    app = _app()
+    src = tmp_path / "S"
+    for i in range(1, 5):
+        make_wav(src / f"b{i}.wav", 0.1, freq=300 + 20 * i, title=f"B{i}")
+    scanner.scan_source(db, db.add_source(str(src), "folder"))
+    by = {t.shown_title: t for t in db.search("")}
+    usb_e, usb_f = tmp_path / "E", tmp_path / "F"
+    usb_e.mkdir(); usb_f.mkdir()
+    full([by["B3"], by["B1"]], usb_e)                                  # USB E đã có PLAY (B3, B1)
+    fake = [ex.DriveInfo(str(usb_e), "USB E", "FAT32", "usb", 10 ** 10, 9 * 10 ** 9),
+            ex.DriveInfo(str(usb_f), "USB F", "exFAT", "usb", 10 ** 10, 9 * 10 ** 9)]
+    monkeypatch.setattr(ex, "list_drives", lambda: fake)
+    monkeypatch.setattr(mw, "app_dir", lambda: P("C:\ngoai"))
+    w = mw.MainWindow(db)
+    assert w.dev_combo.count() == 2                                    # danh sách thiết bị nằm ngay trong cột bên phải
+    w.insert_tracks([by["B2"].id, by["B4"].id], 0)                     # người dùng đã soạn sẵn B2, B4
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a, **k: mw.QMessageBox.No)
+    w.dev_combo.setCurrentIndex(0)                                     # chọn USB E, giữ danh sách đang soạn
+    assert [w.tcache[i].shown_title for i in w.current_ids()] == ["B2", "B4"]
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a, **k: mw.QMessageBox.Yes)
+    w.dev_combo.setCurrentIndex(1)
+    w.dev_combo.setCurrentIndex(0)                                     # chọn lại E, đồng ý thay: danh sách = PLAY của E
+    assert [w.tcache[i].shown_title for i in w.current_ids()] == ["B3", "B1"]
+    w.dev_combo.setCurrentIndex(1)                                     # F chưa có PLAY: giữ danh sách, xuất mới vào F
+    assert [w.tcache[i].shown_title for i in w.current_ids()] == ["B3", "B1"]
+    d = dialogs.ExportDialog(w, db.tracks_by_ids(w.current_ids()))
+    assert d.current_root() == P(str(usb_f))                           # hộp thoại xuất lấy sẵn thiết bị đang chọn
+    w.close()

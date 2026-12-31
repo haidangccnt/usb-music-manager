@@ -15,7 +15,7 @@ from ..db import Database
 from ..paths import app_dir, data_dir, tmp_dir
 from ..provider import Provider
 from ..textutil import fmt_duration, fmt_size, natural_key
-from .dialogs import ExportDialog, ExportedDialog, SourcesDialog
+from .dialogs import ExportDialog, SourcesDialog
 from .models import ExportList, LibraryModel, SourceTree
 from .player import PlayerBar
 from .workers import Worker
@@ -85,7 +85,13 @@ class MainWindow(QMainWindow):
         sb.addPermanentWidget(self.sb_cancel)
 
         self._load_playlists()
+        self._dev_syncing = False
+        self._dev_sig = None
+        self.refresh_devices(initial=True)
         self.refresh_all()
+        self._dev_timer = QTimer(self)                       # tự nhận USB mới cắm
+        self._dev_timer.timeout.connect(self._poll_devices)
+        self._dev_timer.start(3000)
         if autostart:
             QTimer.singleShot(500, self.autoscan_usb)
 
@@ -255,6 +261,17 @@ class MainWindow(QMainWindow):
         t = QLabel("Danh sách xuất  (thư mục PLAY, thứ tự phát)")
         t.setObjectName("title")
         lay.addWidget(t)
+        dr = QHBoxLayout()
+        self.dev_combo = QComboBox()
+        self.dev_combo.setToolTip("USB sẽ xuất ra. Danh sách bên dưới là các bài đang có trong thư mục PLAY của USB này.")
+        self.dev_combo.currentIndexChanged.connect(self.on_device_changed)
+        dr.addWidget(self.dev_combo, 1)
+        bdev = QPushButton("⟳")
+        bdev.setObjectName("icon")
+        bdev.setToolTip("Quét lại các USB đang cắm")
+        bdev.clicked.connect(lambda: self.refresh_devices())
+        dr.addWidget(bdev)
+        lay.addLayout(dr)
         mid = QHBoxLayout()
         self.list = ExportList()
         self.list.setAlternatingRowColors(True)
@@ -286,10 +303,6 @@ class MainWindow(QMainWindow):
         bl.setToolTip("Nạp vào danh sách xuất các bài đang có trong thư mục PLAY trên USB, để thêm bớt rồi cập nhật nhanh")
         bl.clicked.connect(lambda: self.load_from_usb(ask=True))
         row.addWidget(bl)
-        bv = QPushButton("📋 Xem đã xuất")
-        bv.setToolTip("Xem các file đã xuất trên USB (thư mục PLAY) theo đúng thứ tự thiết bị sẽ thấy")
-        bv.clicked.connect(lambda: ExportedDialog(self).exec())
-        row.addWidget(bv)
         row.addStretch(1)
         self.btn_export = QPushButton("💾  Xuất ra USB…")
         self.btn_export.setObjectName("primary")
@@ -386,29 +399,100 @@ class MainWindow(QMainWindow):
         m.addAction("➜ Thêm cả thư mục này vào cuối danh sách xuất", lambda: self.add_node(item))
         m.exec(self.tree.viewport().mapToGlobal(pos))
 
+    # ---- chọn thiết bị ngay trong cột Danh sách xuất
+    def current_device(self):
+        v = self.dev_combo.currentData()
+        return Path(v) if v else None
+
+    def refresh_devices(self, initial=False):
+        keep = self.current_device()
+        drives = exporter.list_drives()
+        self._dev_sig = tuple(d.root for d in drives)
+        self.dev_combo.blockSignals(True)
+        self.dev_combo.clear()
+        for d in drives:
+            kind = "USB" if d.kind == "usb" else "Ổ đĩa"
+            self.dev_combo.addItem(f"{d.letter}  {d.label or 'Không tên'}  ·  {d.fs}  ·  {fmt_size(d.free)} trống / {fmt_size(d.total)}  ·  {kind}", d.root)
+        if not self.dev_combo.count():
+            self.dev_combo.addItem("(Chưa thấy USB nào — hãy cắm USB rồi bấm ⟳)", "")
+        want = None
+        if initial:
+            app_root = Path(app_dir()).anchor.upper()
+            for i in range(self.dev_combo.count()):
+                if (self.dev_combo.itemData(i) or "").upper() == app_root:
+                    want = i
+                    break
+            if want is None:
+                for i, d in enumerate(drives):
+                    if d.kind == "usb":
+                        want = i
+                        break
+        elif keep:
+            for i in range(self.dev_combo.count()):
+                if self.dev_combo.itemData(i) == str(keep):
+                    want = i
+        if want is not None:
+            self.dev_combo.setCurrentIndex(want)
+        self.dev_combo.blockSignals(False)
+
+    def _poll_devices(self):
+        if self.scan_worker is not None and self.scan_worker.isRunning():
+            return
+        sig = tuple(d.root for d in exporter.list_drives())
+        if sig != self._dev_sig:
+            self.refresh_devices()
+
+    def on_device_changed(self, *_):
+        """Người dùng chọn USB khác: danh sách bên phải = các bài đang có trong PLAY của USB đó."""
+        root = self.current_device()
+        if root is None:
+            return
+        got = update.load_from_folder(self.db, root, "PLAY")
+        if got is None or not got[0]:
+            self.sb_label.setText(f"{root} chưa có thư mục PLAY nhận diện được: danh sách hiện tại sẽ được xuất mới vào USB này.")
+            return
+        tracks, unmatched = got
+        if [t.id for t in tracks] == self.current_ids():
+            return
+        if self.list.count() and QMessageBox.question(
+                self, "Đổi USB", f"Thay danh sách xuất hiện tại bằng {len(tracks)} bài đang có trong PLAY trên {root}?\n\n"
+                "(Chọn «No» để giữ danh sách hiện tại và xuất nó vào USB này.)") != QMessageBox.Yes:
+            return
+        self.sync_list_from(root, "PLAY")
+
     def _usb_roots(self):
-        """Các ổ có thể chứa thư mục PLAY: ổ chứa phần mềm (nếu là USB) rồi các USB khác."""
+        """Các ổ có thể chứa thư mục PLAY: ổ đang chọn, ổ chứa phần mềm (nếu là USB) rồi các USB khác."""
         roots = []
+        cur = self.current_device() if hasattr(self, "dev_combo") else None
+        if cur is not None:
+            roots.append(cur)
         r = autoscan.app_usb_root()
-        if r is not None:
+        if r is not None and Path(r) not in roots:
             roots.append(Path(r))
         for d in exporter.list_drives():
             if d.kind == "usb" and Path(d.root) not in roots:
                 roots.append(Path(d.root))
         return roots
 
-    def load_from_usb(self, ask=False, silent=False) -> bool:
-        """Nạp danh sách xuất từ thư mục PLAY đã xuất bằng phần mềm (dựa vào danh mục trong thư mục đó)."""
+    def sync_list_from(self, root, folder) -> bool:
+        """Đồng bộ danh sách xuất theo đúng các file đang có trong thư mục đã xuất (không hỏi, không báo)."""
+        return self.load_from_usb(silent=True, only=(Path(root), folder))
+
+    def load_from_usb(self, ask=False, silent=False, only=None) -> bool:
+        """Nạp danh sách xuất từ thư mục PLAY trên USB (nhận diện theo danh mục hoặc theo dung lượng + tên bài)."""
         folder = "PLAY"
         got = None
-        for root in self._usb_roots():
+        cands = [only[0]] if only else self._usb_roots()
+        if only:
+            folder = only[1]
+        for root in cands:
             got = update.load_from_folder(self.db, root, folder)
             if got is not None:
                 break
         if got is None:
             if not silent:
-                QMessageBox.information(self, "Lấy từ USB", "Chưa thấy thư mục PLAY do phần mềm xuất trên USB nào "
-                                        "(cần cắm USB đã xuất bằng phần mềm này).")
+                QMessageBox.information(self, "Lấy từ USB", "Chưa thấy thư mục PLAY có bài nhận diện được trên USB nào "
+                                        "(cần cắm USB đã xuất bằng phần mềm này, và nguồn nhạc đó có trong thư viện).")
             return False
         tracks, unmatched = got
         if self.list.count() and ask:
@@ -418,7 +502,7 @@ class MainWindow(QMainWindow):
             self.tcache[t.id] = t
         self._set_items([t.id for t in tracks])
         self.after_change()
-        msg = f"Đã nạp {len(tracks)} bài đang có trong PLAY trên USB."
+        msg = f"Danh sách xuất = {len(tracks)} bài đang có trong {folder} trên USB."
         if unmatched:
             msg += f" {unmatched} file trên USB không khớp nguồn nào trong thư viện nên không hiện (sẽ bị bỏ nếu cập nhật nhanh)."
             if not silent:

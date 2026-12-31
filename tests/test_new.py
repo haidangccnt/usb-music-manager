@@ -314,22 +314,3 @@ def test_export_not_blocked_by_background_tag_reading(app, tmp_path, monkeypatch
     monkeypatch.setattr(mw, "ExportDialog", lambda win, tracks: type("D", (), {"exec": lambda s: opened.append(len(tracks))})())
     w.export_dialog()
     assert fake.cancelled and opened == [1]                # đã tạm dừng đọc chi tiết và mở hộp thoại xuất
-
-
-def test_exported_dialog_lists_play_folder_in_order(app, tmp_path, monkeypatch):
-    from usbmm.ui import dialogs
-    db = Database(tmp_path / "lib.db")
-    usb = tmp_path / "USB"
-    (usb / "PLAY").mkdir(parents=True)
-    for n in ("002 - B.mp3", "001 - A.mp3", "010 - C.mp3"):
-        (usb / "PLAY" / n).write_bytes(b"x" * 100)
-    (usb / "PLAY" / ".usbmm_staging").write_text("x")           # file ẩn của phần mềm: không hiện
-    from usbmm.ui.main_window import MainWindow
-    monkeypatch.setattr(dialogs.exporter, "list_drives", lambda: [])
-    d = dialogs.ExportedDialog(MainWindow(db), usb, "PLAY")
-    items = [d.lst.item(i).text().split("  ")[0] for i in range(d.lst.count())]
-    assert items == ["001 - A.mp3", "002 - B.mp3", "010 - C.mp3"]
-    assert "3 file" in d.summary.text()
-    d.folder.setText("KHONG_CO")
-    d.reload()
-    assert d.lst.count() == 0 and "Chưa có thư mục" in d.summary.text()

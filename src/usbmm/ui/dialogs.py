@@ -275,10 +275,14 @@ class ExportDialog(QDialog):
         # Mặc định: ổ chứa chính phần mềm (khi chạy từ USB); nếu không thì giữ lựa chọn cũ / USB đầu tiên.
         want = None
         if initial:
-            app_root = Path(app_dir()).anchor.upper()
-            for i in range(self.drive.count()):
-                if (self.drive.itemData(i) or "").upper() == app_root:
-                    want = i
+            pref = getattr(self.win, "current_device", lambda: None)()
+            # ưu tiên thiết bị đang chọn ở cột Danh sách xuất, rồi tới ổ chứa phần mềm
+            for target in ([str(pref)] if pref else []) + [Path(app_dir()).anchor]:
+                for i in range(self.drive.count()):
+                    if (self.drive.itemData(i) or "").upper() == target.upper():
+                        want = i
+                        break
+                if want is not None:
                     break
             if want is None:
                 for i, d in enumerate(self.drives):
@@ -421,7 +425,7 @@ class ExportDialog(QDialog):
             folder = self.folder.text().strip()
             if root:
                 self.win.db.set_setting("last_export", json.dumps({"root": str(root), "folder": folder}))
-                ExportedDialog(self.win, root, folder).exec()      # cho xem ngay các file vừa xuất
+                self.win.sync_list_from(root, folder)              # danh sách bên phải = đúng các file đang có trong PLAY
         self.status.setText("")
         self.refresh_drives()
 
@@ -444,113 +448,3 @@ class ExportDialog(QDialog):
             self.on_cancel()
         else:
             super().closeEvent(e)
-
-
-class ExportedDialog(QDialog):
-    """Xem lại các file đã xuất trên USB (thư mục PLAY): đúng thứ tự thiết bị sẽ thấy."""
-
-    def __init__(self, win, root: Path | None = None, folder: str | None = None):
-        super().__init__(win)
-        self.win = win
-        self.setWindowTitle("Danh sách đã xuất trên USB")
-        self.resize(700, 560)
-        last = {}
-        try:
-            last = json.loads(win.db.get_setting("last_export", "{}") or "{}")
-        except ValueError:
-            pass
-        self.extra_root = root or (Path(last["root"]) if last.get("root") else None)
-        lay = QVBoxLayout(self)
-        lay.setSpacing(10)
-        t = QLabel("Danh sách đã xuất trên USB")
-        t.setObjectName("title")
-        lay.addWidget(t)
-        r1 = QHBoxLayout()
-        r1.addWidget(QLabel("Thiết bị:"))
-        self.drive = QComboBox()
-        self.drive.setMinimumWidth(320)
-        r1.addWidget(self.drive, 1)
-        r1.addWidget(QLabel("Thư mục:"))
-        self.folder = QLineEdit(folder or last.get("folder") or "PLAY")
-        self.folder.setMaximumWidth(140)
-        r1.addWidget(self.folder)
-        b = QPushButton("⟳ Làm mới")
-        b.clicked.connect(self.reload)
-        r1.addWidget(b)
-        lay.addLayout(r1)
-        self.summary = QLabel()
-        self.summary.setObjectName("muted")
-        self.summary.setWordWrap(True)
-        lay.addWidget(self.summary)
-        self.lst = QListWidget()
-        self.lst.setAlternatingRowColors(True)
-        lay.addWidget(self.lst, 1)
-        row = QHBoxLayout()
-        self.btn_open = QPushButton("📂 Mở thư mục")
-        self.btn_open.clicked.connect(self.open_folder)
-        row.addWidget(self.btn_open)
-        row.addStretch(1)
-        c = QPushButton("Đóng")
-        c.clicked.connect(self.accept)
-        row.addWidget(c)
-        lay.addLayout(row)
-        self.drive.currentIndexChanged.connect(self.reload)
-        self.folder.editingFinished.connect(self.reload)
-        self.fill_drives(root or (Path(last["root"]) if last.get("root") else None))
-
-    def fill_drives(self, want: Path | None):
-        self.drive.blockSignals(True)
-        self.drive.clear()
-        for d in exporter.list_drives():
-            self.drive.addItem(f"{d.letter}  {d.label or 'Không tên'}  ·  {'USB' if d.kind == 'usb' else 'Ổ đĩa'}", d.root)
-        if want and not any(str(want).upper() == (self.drive.itemData(i) or "").upper() for i in range(self.drive.count())):
-            self.drive.addItem(f"Thư mục: {want}", str(want))
-        idx = -1
-        anchors = [str(want).upper()] if want else [Path(app_dir()).anchor.upper()]
-        for i in range(self.drive.count()):
-            if (self.drive.itemData(i) or "").upper() in anchors:
-                idx = i
-        if idx < 0:
-            for i, d in enumerate(exporter.list_drives()):
-                if d.kind == "usb":
-                    idx = i
-                    break
-        if idx >= 0:
-            self.drive.setCurrentIndex(idx)
-        if not self.drive.count():
-            self.drive.addItem("(Chưa thấy USB nào)", "")
-        self.drive.blockSignals(False)
-        self.reload()
-
-    def target(self) -> Path | None:
-        v = self.drive.currentData()
-        name = self.folder.text().strip()
-        return Path(v) / name if v and name else None
-
-    def reload(self, *_):
-        self.lst.clear()
-        d = self.target()
-        if d is None or not d.is_dir():
-            self.summary.setText("Chưa có thư mục này trên thiết bị (chưa xuất lần nào, hoặc chưa cắm USB).")
-            self.btn_open.setEnabled(False)
-            return
-        self.btn_open.setEnabled(True)
-        try:
-            files = sorted((p for p in d.iterdir() if p.is_file() and not p.name.startswith(".")), key=lambda p: p.name.lower())
-        except OSError as e:
-            self.summary.setText(f"Không đọc được thư mục: {e}")
-            return
-        total = 0
-        for p in files:
-            try:
-                sz = p.stat().st_size
-            except OSError:
-                sz = 0
-            total += sz
-            self.lst.addItem(f"{p.name}      {fmt_size(sz)}")
-        self.summary.setText(f"{d}  ·  {len(files)} file  ·  {fmt_size(total)}" if files else f"{d}  ·  thư mục trống.")
-
-    def open_folder(self):
-        d = self.target()
-        if d and d.is_dir():
-            os.startfile(str(d))  # noqa: S606 - mở thư mục bằng Explorer

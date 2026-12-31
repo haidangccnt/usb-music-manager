@@ -30,16 +30,16 @@ thành các file thật được đánh số `001 - …`, `002 - …`, `003 - �
 5. **Nghe thử**: nhấp đúp bài trong danh sách (phát tiếp bài sau), hoặc chọn bài ở thư viện rồi bấm *▶ Nghe thử*. Có tua, âm lượng, thời gian đã phát / còn lại.
 6. **Xuất ra USB**: bấm *💾 Xuất ra USB…*, kiểm tra danh sách xem trước (đúng thứ tự thiết bị sẽ thấy), cảnh báo nếu có, rồi bấm *Xuất ra USB*.
    Sau khi xong, hãy "Safely Remove / Eject" USB rồi mới rút.
-   Xuất xong, phần mềm tự mở danh sách các file vừa ghi trên USB. Muốn xem lại sau này, bấm *📋 Xem đã xuất* (cạnh nút Xuất).
+   Xuất xong, danh sách bên phải tự đồng bộ theo đúng các file đang có trong `PLAY`.
 
 Danh sách xuất bên phải **chính là nội dung thư mục `PLAY` trên USB** và được tự động lưu (chỉ có một danh sách).
-- Khi mở phần mềm từ USB mà danh sách đang trống, phần mềm tự nạp các bài đang có trong `PLAY`. Cắm USB khác hoặc muốn nạp lại: bấm *⬇ Lấy từ USB*.
+- **Chọn USB ngay phía trên danh sách** (ô thiết bị; bấm ⟳ để quét lại, USB mới cắm cũng tự hiện sau vài giây). Danh sách bên dưới là các bài đang có trong `PLAY` của USB đang chọn. Đổi sang USB khác thì danh sách đổi theo (nếu bạn đang soạn dở, phần mềm hỏi trước khi thay).
+- Khi mở phần mềm từ USB mà danh sách đang trống, phần mềm tự nạp các bài đang có trong `PLAY`. Muốn nạp lại: bấm *⬇ Lấy từ USB*. Thư mục `PLAY` xuất bằng bản cũ cũng được nhận diện (theo dung lượng và tên bài) nếu nguồn nhạc có trong thư viện.
 - **Thêm/bớt bài mà không xuất lại toàn bộ:** thêm hoặc xóa bài trong danh sách rồi bấm *Xuất ra USB*. Nếu thư mục `PLAY` đã được xuất bằng phần mềm, hộp thoại cho chọn **⚡ Cập nhật nhanh** (chỉ chép bài mới, xóa bài đã bỏ, đánh số lại) hoặc **Xuất lại toàn bộ**.
   - Chỉ thêm bài vào cuối: thứ tự ghi trên USB vẫn đúng, hộp thoại báo ✔.
   - Có bỏ/chèn/đổi thứ tự: tên file vẫn đúng số, nhưng thứ tự ghi trên USB có thể không khớp. Loa phát theo thứ tự ghi (không theo tên) có thể phát lệch; khi đó chọn *Xuất lại toàn bộ*.
   - Cập nhật bị hủy hoặc lỗi giữa chừng thì các bài cũ trên USB vẫn nguyên. Nếu bị ngắt đúng lúc đổi số, lần sau phần mềm tự làm nốt.
   - Thư mục `PLAY` có thêm file ẩn `.usbmm_manifest.json` (danh mục các bài đã xuất); loa bỏ qua file này.
-- Bấm *📋 Xem đã xuất* để xem lại các file đang có trong `PLAY`.
 
 ## 3. Xuất USB hoạt động thế nào (an toàn dữ liệu)
 

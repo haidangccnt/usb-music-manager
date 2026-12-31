@@ -65,9 +65,11 @@ def plan_update(exportable, root: Path, opts: Options) -> Plan | None:
 def load_from_folder(db, root: Path, folder_name: str):
     """Đọc danh mục trong thư mục đích và ghép với thư viện. Trả về (danh sách track theo thứ tự trên USB, số file không khớp)."""
     folder = root / folder_name
-    files = manifest.read_manifest(folder)
-    if files is None or not folder.is_dir():
+    if not folder.is_dir():
         return None
+    files = manifest.read_manifest(folder)
+    if files is None:
+        return _adopt_legacy(db, folder)
     by_key: dict[str, list] = {}
     for t in db.search(""):
         if not t.missing:
@@ -85,6 +87,48 @@ def load_from_folder(db, root: Path, folder_name: str):
             out.append(lst[0])
         else:
             unmatched += 1
+    return out, unmatched
+
+
+def _adopt_legacy(db, folder: Path):
+    """Thư mục xuất bằng bản cũ (chưa có danh mục): nhận diện từng file theo dung lượng + tên bài, rồi ghi danh mục
+    để lần sau cập nhật nhanh được. Trả về None nếu không nhận diện được file nào."""
+    try:
+        found = sorted((p for p in folder.iterdir() if p.is_file() and not p.name.startswith((".", "~"))),
+                       key=lambda p: p.name.lower())
+    except OSError:
+        return None
+    if not found:
+        return None
+    by_size: dict[int, list] = {}
+    for t in db.search(""):
+        if not t.missing:
+            by_size.setdefault(t.size, []).append(t)
+    out, entries, unmatched = [], [], 0
+    for p in found:
+        try:
+            size = p.stat().st_size
+        except OSError:
+            continue
+        tail = p.name.split(" - ", 1)[1] if " - " in p.name else p.name
+        hit = None
+        for t in by_size.get(size, []):
+            if t.ext != p.suffix.lower():
+                continue
+            if any(exporter.dest_name(0, 1, t, Options(ascii_names=a)).split(" - ", 1)[1] == tail for a in (True, False)):
+                hit = t
+                break
+        if hit is None:
+            unmatched += 1
+            continue
+        out.append(hit)
+        entries.append({"name": p.name, "key": manifest.track_key(hit), "size": size})
+    if not out:
+        return out, unmatched if unmatched else None
+    try:
+        manifest._atomic_write(folder / manifest.MANIFEST, {"version": 1, "written": time.time(), "files": entries})
+    except OSError:
+        pass
     return out, unmatched
 
 
