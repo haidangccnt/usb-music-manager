@@ -87,17 +87,13 @@ def test_gui_flow(app, tmp_path):
     assert removed not in [w.tcache[i].shown_title for i in w.current_ids()]
     final = [w.tcache[i].shown_title for i in w.current_ids()]
     # lưu tự động & mở lại
-    w.pl_new.__func__  # tồn tại
     w.close()
     db.close()
     db2 = Database(tmp_path / "lib.db")
     w2 = MainWindow(db2)
     assert [w2.tcache[i].shown_title for i in w2.current_ids()] == final
-    # nhiều danh sách độc lập
-    w2._create("Danh sách tiệc", w2.current_ids()[:2])
-    assert w2.pl_combo.count() == 2 and w2.list.count() == 2
-    w2.pl_combo.setCurrentIndex(0)
-    assert w2.list.count() == len(final)
+    # chỉ có MỘT danh sách xuất: không còn ô chọn / nút thêm, sửa tên, nhân bản, xóa danh sách
+    assert not hasattr(w2, "pl_combo") and not hasattr(w2, "pl_new") and len(db2.list_playlists()) == 1
     if SHOT:
         w2.resize(1360, 820)
         w2.show()

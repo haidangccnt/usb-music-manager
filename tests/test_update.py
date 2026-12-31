@@ -1,0 +1,241 @@
+import threading
+from pathlib import Path
+
+import pytest
+
+from helpers import make_archive, make_wav
+from usbmm import exporter, manifest, scanner, update
+from usbmm.paths import tmp_dir
+from usbmm.provider import Provider
+
+
+class Spy(Provider):
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        self.seen = []
+
+    def materialize(self, tracks, cancel=None):
+        self.seen += [t.shown_title for t in tracks]
+        return super().materialize(tracks, cancel)
+
+
+@pytest.fixture
+def lib(db, tmp_path):
+    src = tmp_path / "S"
+    for i in range(1, 9):
+        make_wav(src / f"b{i}.wav", 0.1, freq=300 + i * 20, title=f"B{i}")
+    scanner.scan_source(db, db.add_source(str(src), "folder"))
+    by = {t.shown_title: t for t in db.search("")}
+    return by, src
+
+
+def files(usb):
+    return sorted(p.name for p in (usb / "PLAY").iterdir() if not p.name.startswith("."))
+
+
+def full(tracks, usb):
+    ok, sk = exporter.classify(tracks)
+    return exporter.export(ok, sk, usb, exporter.Options(), Provider(tmp_dir()))
+
+
+def upd(tracks, usb, cancel=None):
+    ok, sk = exporter.classify(tracks)
+    prov = Spy(tmp_dir())
+    return update.update(ok, sk, usb, exporter.Options(), prov, None, cancel), prov
+
+
+def test_full_export_writes_manifest(lib, tmp_path):
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    assert full([by["B1"], by["B2"], by["B3"]], usb).status == "ok"
+    m = manifest.read_manifest(usb / "PLAY")
+    assert [f["name"] for f in m] == ["001 - B1.wav", "002 - B2.wav", "003 - B3.wav"]
+
+
+def test_append_only_copies_just_new_and_keeps_old_files(lib, tmp_path):
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by["B1"], by["B2"], by["B3"]], usb)
+    old = (usb / "PLAY" / "002 - B2.wav")
+    mt = old.stat().st_mtime_ns
+    ok, _ = exporter.classify([by["B1"], by["B2"], by["B3"], by["B4"], by["B5"]])
+    plan = update.plan_update(ok, usb, exporter.Options())
+    assert plan.append_only and len(plan.new) == 2 and not plan.remove
+    res, prov = upd([by["B1"], by["B2"], by["B3"], by["B4"], by["B5"]], usb)
+    assert res.status == "ok", res.message
+    assert files(usb) == ["001 - B1.wav", "002 - B2.wav", "003 - B3.wav", "004 - B4.wav", "005 - B5.wav"]
+    assert prov.seen == ["B4", "B5"]                       # chỉ lấy bài mới
+    assert old.stat().st_mtime_ns == mt                     # file cũ không bị ghi lại
+    assert (usb / "PLAY" / "005 - B5.wav").read_bytes() == (Path(by["B5"].spath) / by["B5"].inner).read_bytes()
+
+
+def test_remove_insert_reorder_renumbers_correctly(lib, tmp_path):
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by[f"B{i}"] for i in range(1, 6)], usb)
+    want = [by["B5"], by["B7"], by["B1"], by["B3"], by["B7"]]    # bỏ B2,B4; chèn B7 (2 lần); đổi thứ tự
+    res, prov = upd(want, usb)
+    assert res.status == "ok", res.message
+    assert files(usb) == ["001 - B5.wav", "002 - B7.wav", "003 - B1.wav", "004 - B3.wav", "005 - B7.wav"]
+    assert sorted(prov.seen) == ["B7", "B7"]               # B1,B3,B5 giữ lại, không chép lại
+    for p in (usb / "PLAY").iterdir():
+        if p.name.startswith("."):
+            continue
+        title = p.name.split(" - ", 1)[1][:-4]
+        t = by[title]
+        assert p.read_bytes() == (Path(t.spath) / t.inner).read_bytes()
+    assert not [p for p in (usb / "PLAY").iterdir() if p.name.startswith("~") or p.name == manifest.PENDING]
+    m = manifest.read_manifest(usb / "PLAY")
+    assert [f["name"] for f in m] == files(usb)
+    # cập nhật lần hai không có gì đổi: không chép gì
+    res2, prov2 = upd(want, usb)
+    assert res2.status == "ok" and prov2.seen == []
+
+
+def test_update_without_manifest_is_refused(lib, tmp_path):
+    by, _ = lib
+    usb = tmp_path / "USB"
+    (usb / "PLAY").mkdir(parents=True)
+    (usb / "PLAY" / "001 - la.mp3").write_bytes(b"x")
+    res, _ = upd([by["B1"]], usb)
+    assert res.status == "failed" and (usb / "PLAY" / "001 - la.mp3").exists()
+
+
+def test_cancel_during_update_changes_nothing(lib, tmp_path, monkeypatch):
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by["B1"], by["B2"], by["B3"]], usb)
+    before = files(usb)
+    cancel = threading.Event()
+    real = exporter._copy
+    n = {"c": 0}
+
+    def cp(src, dst, c):
+        n["c"] += 1
+        if n["c"] == 2:
+            cancel.set()
+        return real(src, dst, c)
+    monkeypatch.setattr(exporter, "_copy", cp)
+    res, _ = upd([by["B3"], by["B4"], by["B5"], by["B6"]], usb, cancel)    # bỏ B1,B2 + 3 bài mới
+    assert res.status == "cancelled"
+    assert files(usb) == before
+    assert [f["name"] for f in manifest.read_manifest(usb / "PLAY")] == before
+
+
+def test_disk_error_during_update_changes_nothing(lib, tmp_path, monkeypatch):
+    import errno
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by["B1"], by["B2"]], usb)
+    before = files(usb)
+    real = exporter._copy
+    n = {"c": 0}
+
+    def cp(src, dst, c):
+        n["c"] += 1
+        if n["c"] == 2:
+            raise OSError(errno.EIO, "mất thiết bị")
+        return real(src, dst, c)
+    monkeypatch.setattr(exporter, "_copy", cp)
+    res, _ = upd([by["B2"], by["B3"], by["B4"]], usb)
+    assert res.status == "failed" and files(usb) == before
+
+
+def test_interrupted_update_resumes_from_journal(lib, tmp_path, monkeypatch):
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by["B1"], by["B2"], by["B3"]], usb)
+    folder = usb / "PLAY"
+    # giả lập: đã ghi nhật ký và mới dời được một nửa số file sang tên tạm thì mất điện
+    entries = [{"name": "001 - B3.wav", "key": manifest.track_key(by["B3"]), "size": (folder / "003 - B3.wav").stat().st_size},
+               {"name": "002 - B1.wav", "key": manifest.track_key(by["B1"]), "size": (folder / "001 - B1.wav").stat().st_size}]
+    journal = {"ops": [["003 - B3.wav", "001 - B3.wav"], ["001 - B1.wav", "002 - B1.wav"]],
+               "delete": ["002 - B2.wav"], "manifest": entries}
+    manifest.write_pending(folder, journal)
+    (folder / "003 - B3.wav").replace(folder / "~t0")        # lượt 1 mới làm xong một phần
+    assert update.recover_pending(folder)
+    assert files(usb) == ["001 - B3.wav", "002 - B1.wav"]
+    assert not (folder / manifest.PENDING).exists()
+    assert (folder / "001 - B3.wav").read_bytes() == (Path(by["B3"].spath) / by["B3"].inner).read_bytes()
+
+
+def test_load_from_folder_maps_back_to_library_tracks(lib, db, tmp_path):
+    by, _ = lib
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by["B4"], by["B2"], by["B6"]], usb)
+    tracks, unmatched = update.load_from_folder(db, usb, "PLAY")
+    assert [t.shown_title for t in tracks] == ["B4", "B2", "B6"] and unmatched == 0
+    db.remove_source(by["B4"].source_id)                      # nguồn bị gỡ khỏi thư viện
+    tracks, unmatched = update.load_from_folder(db, usb, "PLAY")
+    assert tracks == [] and unmatched == 3
+    assert update.load_from_folder(db, usb, "KHONG_CO") is None
+
+
+def _app():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    from usbmm.ui.theme import QSS
+    a = QApplication.instance() or QApplication([])
+    a.setStyle("Fusion")
+    a.setStyleSheet(QSS)
+    return a
+
+
+def _pump(app, seconds, until):
+    import time
+    end = time.time() + seconds
+    while time.time() < end and not until():
+        app.processEvents()
+        time.sleep(0.03)
+    app.processEvents()
+
+
+def test_open_from_usb_autoloads_export_list_from_play(db, tmp_path, monkeypatch):
+    from usbmm import autoscan
+    from usbmm.ui import main_window as mw
+    app = _app()
+    usb = tmp_path / "USB"
+    appdir = usb / "USBMusicManager"
+    appdir.mkdir(parents=True)
+    for i in range(1, 5):
+        make_wav(usb / "Nhac" / f"b{i}.wav", 0.1, freq=300 + 25 * i, title=f"B{i}")
+    scanner.scan_source(db, db.add_source(str(usb / "Nhac"), "folder"))
+    by = {t.shown_title: t for t in db.search("")}
+    full([by["B3"], by["B1"], by["B4"]], usb)                # đã xuất từ trước, thứ tự B3, B1, B4
+    monkeypatch.setattr(autoscan, "app_usb_root", lambda: usb)
+    monkeypatch.setattr(mw, "app_dir", lambda: appdir)
+    w = mw.MainWindow(db, autostart=True)
+    _pump(app, 15, lambda: w.list.count() > 0)
+    assert [w.tcache[i].shown_title for i in w.current_ids()] == ["B3", "B1", "B4"]   # danh sách phải = những gì có trong PLAY
+    w.close()
+
+
+def test_export_dialog_fast_update_flow(db, tmp_path, monkeypatch):
+    from usbmm.ui import dialogs
+    from usbmm.ui.main_window import MainWindow
+    app = _app()
+    src = tmp_path / "S"
+    for i in range(1, 6):
+        make_wav(src / f"b{i}.wav", 0.1, freq=300 + 20 * i, title=f"B{i}")
+    scanner.scan_source(db, db.add_source(str(src), "folder"))
+    by = {t.shown_title: t for t in db.search("")}
+    usb = tmp_path / "USB"; usb.mkdir()
+    full([by["B1"], by["B2"], by["B3"]], usb)
+    monkeypatch.setattr(dialogs.exporter, "list_drives", lambda: [])
+    monkeypatch.setattr(dialogs.QMessageBox, "question", lambda *a, **k: dialogs.QMessageBox.Yes)
+    monkeypatch.setattr(dialogs.QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr(dialogs.ExportedDialog, "exec", lambda self: 0)
+    w = MainWindow(db)
+    d = dialogs.ExportDialog(w, [by["B1"], by["B2"], by["B3"], by["B4"], by["B5"]])
+    d.custom_root = usb
+    d.refresh_drives()
+    d.drive.setCurrentIndex(d.drive.count() - 1)
+    d.update_preview()
+    assert d.plan is not None and not d.mode_box.isHidden()
+    assert len(d.plan.reuse) == 3 and len(d.plan.new) == 2 and d.plan.append_only
+    assert d.mode_fast.isChecked() and d.btn_go.isEnabled()
+    d.start()
+    _pump(app, 20, lambda: d.worker is None)
+    assert files(usb) == ["001 - B1.wav", "002 - B2.wav", "003 - B3.wav", "004 - B4.wav", "005 - B5.wav"]
+    d.close()

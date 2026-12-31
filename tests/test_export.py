@@ -27,6 +27,11 @@ def setup_lib(db, tmp_path, n=6):
     return a, b, arch
 
 
+def pf(usb):
+    """Các file trong PLAY, bỏ qua file danh mục ẩn (.usbmm_manifest.json)."""
+    return [p for p in (usb / "PLAY").iterdir() if not p.name.startswith(".")]
+
+
 def by_title(db, title, source_name=None):
     ts = [t for t in db.search("") if t.title == title and (source_name is None or t.source_name == source_name)]
     assert ts
@@ -48,19 +53,19 @@ def test_export_order_names_and_sources_untouched(db, tmp_path):
              by_title(db, "Bài số 1"), by_title(db, "Bài số 0", "srcA"), by_title(db, "Bài số 3")]  # lặp lại 1 bài
     res, _ = run(order, usb)
     assert res.status == "ok", res.message
-    files = sorted(p.name for p in (usb / "PLAY").iterdir())
+    files = sorted(p.name for p in pf(usb))
     assert files == ["001 - Bai so 3.wav", "002 - Trong zip - dac biet.wav", "003 - Bai so 0.wav",
                      "004 - Bai so 1.wav", "005 - Bai so 0.wav", "006 - Bai so 3.wav"]
     assert [n for n, _, _ in res.exported] == [1, 2, 3, 4, 5, 6]
     # nội dung đúng nguồn: 003 là bản srcB (880Hz, 0.5s), 005 là srcA (0.3s)
     assert (usb / "PLAY" / files[2]).read_bytes() == (b / "Bài 0.wav").read_bytes()
     assert (usb / "PLAY" / files[4]).read_bytes() == (a / "Bài 0.wav").read_bytes()
-    assert not any(p.name.startswith(".") for p in (usb / "PLAY").iterdir())
+    assert not (usb / "PLAY" / exporter.MARKER).exists()
     assert not (usb / "PLAY.__tmp").exists() and not (usb / "PLAY.__old").exists()
     assert (tree_hash(a), tree_hash(b), file_hash(arch)) == h
     # tên có dấu khi tắt tùy chọn bỏ dấu
     res2, _ = run(order[:1], usb, exporter.Options(ascii_names=False))
-    assert [p.name for p in (usb / "PLAY").iterdir()] == ["001 - Bài số 3.wav"]
+    assert [p.name for p in pf(usb)] == ["001 - Bài số 3.wav"]
 
 
 def test_large_export_keeps_order(db, tmp_path):
@@ -77,7 +82,7 @@ def test_large_export_keeps_order(db, tmp_path):
     usb.mkdir()
     res, _ = run(tracks, usb)
     assert res.status == "ok" and len(res.exported) == 1200
-    names = sorted(p.name for p in (usb / "PLAY").iterdir())
+    names = sorted(p.name for p in pf(usb))
     assert names[0].startswith("0001 - ") and len(names) == 1200
     for i, n in enumerate(names):
         assert n.startswith(f"{i + 1:04d} - ")
@@ -94,11 +99,11 @@ def test_old_play_replaced_only_on_success_and_cancel(db, tmp_path):
     ev.set()
     res, _ = run(tracks, usb, cancel=ev)
     assert res.status == "cancelled"
-    assert [p.name for p in (usb / "PLAY").iterdir()] == ["cu.mp3"]
+    assert [p.name for p in pf(usb)] == ["cu.mp3"]
     assert not (usb / "PLAY.__tmp").exists()
     res, _ = run(tracks, usb)
     assert res.status == "ok"
-    assert len(list((usb / "PLAY").iterdir())) == 3 and not (usb / "PLAY" / "cu.mp3").exists()
+    assert len(list(pf(usb))) == 3 and not (usb / "PLAY" / "cu.mp3").exists()
 
 
 def test_usb_unplugged_mid_export(db, tmp_path, monkeypatch):
@@ -118,7 +123,7 @@ def test_usb_unplugged_mid_export(db, tmp_path, monkeypatch):
     monkeypatch.setattr(exporter, "_copy", flaky)
     res, _ = run(db.search("")[:5], usb)
     assert res.status == "failed" and "USB" in res.message
-    assert [p.name for p in (usb / "PLAY").iterdir()] == ["cu.mp3"]
+    assert [p.name for p in pf(usb)] == ["cu.mp3"]
     assert (usb / "PLAY" / "cu.mp3").read_bytes() == b"old"
     assert not (usb / "PLAY.__tmp").exists()
 
@@ -143,7 +148,7 @@ def test_disk_full_and_leftover_stage_cleanup(db, tmp_path, monkeypatch):
     (stage / exporter.MARKER).write_text("x")
     (stage / "001 - dodang.wav").write_bytes(b"x")
     res, _ = run(db.search("")[:2], usb)
-    assert res.status == "ok" and len(list((usb / "PLAY").iterdir())) == 2
+    assert res.status == "ok" and len(list(pf(usb))) == 2
     assert not stage.exists()
 
 
@@ -165,7 +170,7 @@ def test_missing_source_reported(db, tmp_path):
     res, ok = run(tracks, usb)
     assert res.status == "ok" and len(res.exported) == 1
     assert len(res.skipped) == 2
-    assert [p.name for p in (usb / "PLAY").iterdir()] == ["001 - Bai so 2.wav"]  # đánh số liên tục
+    assert [p.name for p in pf(usb)] == ["001 - Bai so 2.wav"]  # đánh số liên tục
 
 
 def test_check_target(db, tmp_path):
@@ -203,7 +208,7 @@ def test_pipelined_export_many_windows_order_and_content(db, tmp_path):
     threads0 = threading.active_count()
     res, ok = run(tracks, usb)
     assert res.status == "ok" and len(res.exported) == 60
-    names = sorted(p.name for p in (usb / "PLAY").iterdir())
+    names = sorted(p.name for p in pf(usb))
     assert names[0] == "001 - B000.wav" and names[-1] == "060 - B059.wav"
     assert (usb / "PLAY" / "031 - B030.wav").read_bytes() == _src_bytes(tmp_path, "030.wav")
     assert not any(tmp_dir().iterdir())

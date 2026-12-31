@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFile
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
                                QSplitter, QTableView, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, archive, autoscan, scanner
+from .. import APP_NAME, archive, autoscan, exporter, scanner, update
 from ..db import Database
 from ..paths import app_dir, data_dir, tmp_dir
 from ..provider import Provider
@@ -40,6 +40,7 @@ class MainWindow(QMainWindow):
         self.tcache: dict[int, object] = {}
         self.cur_pid = 0
         self.scan_worker: Worker | None = None
+        self._autoload_done = False
         self._pw_event = threading.Event()
         self._pw_result = None
         self.playing_from_list = -1
@@ -134,6 +135,7 @@ class MainWindow(QMainWindow):
                 self.sb_label.setText(
                     f"Đã dò xong USB: không có nguồn mới. Thư viện có {n_src} nguồn, {self.db.count_tracks()} bài."
                     if n_src else "Đã dò xong USB: không tìm thấy file nén hay thư mục nhạc nào.")
+                self._autoload_play()
 
         w.done.connect(done)
         def failed(m):
@@ -250,23 +252,9 @@ class MainWindow(QMainWindow):
         box = panel()
         lay = QVBoxLayout(box)
         lay.setContentsMargins(14, 12, 14, 12)
-        t = QLabel("Danh sách xuất  (thứ tự phát)")
+        t = QLabel("Danh sách xuất  (thư mục PLAY, thứ tự phát)")
         t.setObjectName("title")
         lay.addWidget(t)
-        pr = QHBoxLayout()
-        self.pl_combo = QComboBox()
-        self.pl_combo.setToolTip("Các danh sách đã lưu. Mọi thay đổi được tự động lưu.")
-        self.pl_combo.currentIndexChanged.connect(self.on_playlist_changed)
-        pr.addWidget(self.pl_combo, 1)
-        for text, fn, tip in [("＋", self.pl_new, "Tạo danh sách mới"), ("✎", self.pl_rename, "Đổi tên"),
-                              ("⧉", self.pl_copy, "Nhân bản danh sách"), ("🗑", self.pl_delete, "Xóa danh sách (không ảnh hưởng nhạc gốc)")]:
-            b = QPushButton(text)
-            b.setObjectName("icon")
-            b.setToolTip(tip)
-            b.clicked.connect(fn)
-            pr.addWidget(b)
-        lay.addLayout(pr)
-
         mid = QHBoxLayout()
         self.list = ExportList()
         self.list.setAlternatingRowColors(True)
@@ -294,6 +282,10 @@ class MainWindow(QMainWindow):
         bc = QPushButton("Xóa tất cả")
         bc.clicked.connect(self.clear_list)
         row.addWidget(bc)
+        bl = QPushButton("⬇ Lấy từ USB")
+        bl.setToolTip("Nạp vào danh sách xuất các bài đang có trong thư mục PLAY trên USB, để thêm bớt rồi cập nhật nhanh")
+        bl.clicked.connect(lambda: self.load_from_usb(ask=True))
+        row.addWidget(bl)
         bv = QPushButton("📋 Xem đã xuất")
         bv.setToolTip("Xem các file đã xuất trên USB (thư mục PLAY) theo đúng thứ tự thiết bị sẽ thấy")
         bv.clicked.connect(lambda: ExportedDialog(self).exec())
@@ -393,6 +385,53 @@ class MainWindow(QMainWindow):
         m = QMenu(self)
         m.addAction("➜ Thêm cả thư mục này vào cuối danh sách xuất", lambda: self.add_node(item))
         m.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _usb_roots(self):
+        """Các ổ có thể chứa thư mục PLAY: ổ chứa phần mềm (nếu là USB) rồi các USB khác."""
+        roots = []
+        r = autoscan.app_usb_root()
+        if r is not None:
+            roots.append(Path(r))
+        for d in exporter.list_drives():
+            if d.kind == "usb" and Path(d.root) not in roots:
+                roots.append(Path(d.root))
+        return roots
+
+    def load_from_usb(self, ask=False, silent=False) -> bool:
+        """Nạp danh sách xuất từ thư mục PLAY đã xuất bằng phần mềm (dựa vào danh mục trong thư mục đó)."""
+        folder = "PLAY"
+        got = None
+        for root in self._usb_roots():
+            got = update.load_from_folder(self.db, root, folder)
+            if got is not None:
+                break
+        if got is None:
+            if not silent:
+                QMessageBox.information(self, "Lấy từ USB", "Chưa thấy thư mục PLAY do phần mềm xuất trên USB nào "
+                                        "(cần cắm USB đã xuất bằng phần mềm này).")
+            return False
+        tracks, unmatched = got
+        if self.list.count() and ask:
+            if QMessageBox.question(self, "Lấy từ USB", f"Thay danh sách xuất hiện tại bằng {len(tracks)} bài đang có trên USB?") != QMessageBox.Yes:
+                return False
+        for t in tracks:
+            self.tcache[t.id] = t
+        self._set_items([t.id for t in tracks])
+        self.after_change()
+        msg = f"Đã nạp {len(tracks)} bài đang có trong PLAY trên USB."
+        if unmatched:
+            msg += f" {unmatched} file trên USB không khớp nguồn nào trong thư viện nên không hiện (sẽ bị bỏ nếu cập nhật nhanh)."
+            if not silent:
+                QMessageBox.warning(self, "Lấy từ USB", msg)
+        self.sb_label.setText(msg)
+        return True
+
+    def _autoload_play(self):
+        """Mở từ USB mà danh sách xuất đang trống: nạp luôn các bài đang có trong PLAY."""
+        if self._autoload_done or self.list.count() or autoscan.app_usb_root() is None:
+            return
+        self._autoload_done = True
+        self.load_from_usb(silent=True)
 
     def refresh_library(self):
         sid, prefix = self.cur_node
@@ -563,6 +602,8 @@ class MainWindow(QMainWindow):
             if r:
                 errs += [f"{n} / {x}" for x in r.errors[:5]]
         self.sb_label.setText(f"Đã quét xong: thêm {added} bài mới." if not errs else f"Quét xong, có {len(errs)} cảnh báo.")
+        if getattr(self, "_auto_worker", None) is None:
+            self._autoload_play()
         if errs:
             QMessageBox.warning(self, "Một số nguồn có vấn đề", "\n".join(errs[:15]))
 
@@ -610,25 +651,12 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------------ danh sách xuất
     def _load_playlists(self):
+        """Chỉ dùng MỘT danh sách xuất (tương ứng thư mục PLAY trên USB)."""
         pls = self.db.list_playlists()
         if not pls:
-            self.db.create_playlist("Danh sách 1")
+            self.db.create_playlist("Danh sách xuất")
             pls = self.db.list_playlists()
-        last = int(self.db.get_setting("last_playlist", "0") or 0)
-        self.pl_combo.blockSignals(True)
-        self.pl_combo.clear()
-        for p in pls:
-            self.pl_combo.addItem(p["name"], p["id"])
-        i = self.pl_combo.findData(last)
-        self.pl_combo.setCurrentIndex(max(0, i))
-        self.pl_combo.blockSignals(False)
-        self.cur_pid = self.pl_combo.currentData()
-        self._reload_current_playlist()
-
-    def on_playlist_changed(self):
-        self.cur_pid = self.pl_combo.currentData()
-        if self.cur_pid:
-            self.db.set_setting("last_playlist", str(self.cur_pid))
+        self.cur_pid = pls[0]["id"]
         self._reload_current_playlist()
 
     def _reload_current_playlist(self):
@@ -735,51 +763,6 @@ class MainWindow(QMainWindow):
         self.after_change()
         first = next(i for i, f in enumerate(flags) if f)
         self.list.scrollToItem(self.list.item(first))
-
-    # ---- quản lý danh sách đã lưu
-    def _name_dialog(self, title, default=""):
-        text, ok = QInputDialog.getText(self, title, "Tên danh sách:", text=default)
-        text = text.strip()
-        return text if ok and text else None
-
-    def pl_new(self):
-        name = self._name_dialog("Danh sách mới")
-        if name:
-            self._create(name, [])
-
-    def _create(self, name, ids):
-        try:
-            pid = self.db.create_playlist(name)
-        except Exception:
-            QMessageBox.warning(self, "Trùng tên", "Đã có danh sách với tên này.")
-            return
-        self.db.set_playlist_items(pid, ids)
-        self.db.set_setting("last_playlist", str(pid))
-        self._load_playlists()
-
-    def pl_rename(self):
-        name = self._name_dialog("Đổi tên danh sách", self.pl_combo.currentText())
-        if name:
-            try:
-                self.db.rename_playlist(self.cur_pid, name)
-            except Exception:
-                QMessageBox.warning(self, "Trùng tên", "Đã có danh sách với tên này.")
-                return
-            self._load_playlists()
-
-    def pl_copy(self):
-        name = self._name_dialog("Nhân bản danh sách", self.pl_combo.currentText() + " (bản sao)")
-        if name:
-            self._create(name, self.current_ids())
-
-    def pl_delete(self):
-        if self.pl_combo.count() <= 1:
-            QMessageBox.information(self, "Xóa danh sách", "Phải giữ lại ít nhất một danh sách.")
-            return
-        if QMessageBox.question(self, "Xóa danh sách", f"Xóa danh sách «{self.pl_combo.currentText()}»?\nFile nhạc gốc không bị ảnh hưởng.") == QMessageBox.Yes:
-            self.db.delete_playlist(self.cur_pid)
-            self.db.set_setting("last_playlist", "0")
-            self._load_playlists()
 
     # ---- nghe thử từ danh sách
     def play_list_item(self, item):

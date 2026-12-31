@@ -32,7 +32,14 @@ thành các file thật được đánh số `001 - …`, `002 - …`, `003 - �
    Sau khi xong, hãy "Safely Remove / Eject" USB rồi mới rút.
    Xuất xong, phần mềm tự mở danh sách các file vừa ghi trên USB. Muốn xem lại sau này, bấm *📋 Xem đã xuất* (cạnh nút Xuất).
 
-Danh sách xuất **tự động lưu**. Dùng ô chọn phía trên danh sách để tạo nhiều danh sách độc lập (＋), đổi tên (✎), nhân bản (⧉), xóa (🗑).
+Danh sách xuất bên phải **chính là nội dung thư mục `PLAY` trên USB** và được tự động lưu (chỉ có một danh sách).
+- Khi mở phần mềm từ USB mà danh sách đang trống, phần mềm tự nạp các bài đang có trong `PLAY`. Cắm USB khác hoặc muốn nạp lại: bấm *⬇ Lấy từ USB*.
+- **Thêm/bớt bài mà không xuất lại toàn bộ:** thêm hoặc xóa bài trong danh sách rồi bấm *Xuất ra USB*. Nếu thư mục `PLAY` đã được xuất bằng phần mềm, hộp thoại cho chọn **⚡ Cập nhật nhanh** (chỉ chép bài mới, xóa bài đã bỏ, đánh số lại) hoặc **Xuất lại toàn bộ**.
+  - Chỉ thêm bài vào cuối: thứ tự ghi trên USB vẫn đúng, hộp thoại báo ✔.
+  - Có bỏ/chèn/đổi thứ tự: tên file vẫn đúng số, nhưng thứ tự ghi trên USB có thể không khớp. Loa phát theo thứ tự ghi (không theo tên) có thể phát lệch; khi đó chọn *Xuất lại toàn bộ*.
+  - Cập nhật bị hủy hoặc lỗi giữa chừng thì các bài cũ trên USB vẫn nguyên. Nếu bị ngắt đúng lúc đổi số, lần sau phần mềm tự làm nốt.
+  - Thư mục `PLAY` có thêm file ẩn `.usbmm_manifest.json` (danh mục các bài đã xuất); loa bỏ qua file này.
+- Bấm *📋 Xem đã xuất* để xem lại các file đang có trong `PLAY`.
 
 ## 3. Xuất USB hoạt động thế nào (an toàn dữ liệu)
 

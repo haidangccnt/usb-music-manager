@@ -5,11 +5,11 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QListWidget, QMessageBox, QProgressBar, QPushButton, QTableWidget,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel,
+                               QLineEdit, QListWidget, QMessageBox, QProgressBar, QPushButton, QRadioButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QAbstractItemView)
 
-from .. import exporter
+from .. import exporter, update
 from ..paths import app_dir, tmp_dir
 from ..provider import Provider
 from ..textutil import fmt_duration, fmt_size
@@ -209,6 +209,25 @@ class ExportDialog(QDialog):
         r2.addStretch(1)
         lay.addLayout(r2)
 
+        # Cách xuất: chỉ hiện khi thư mục đích đã có bản xuất do phần mềm tạo
+        self.plan = None
+        self.mode_box = QFrame()
+        mb = QVBoxLayout(self.mode_box)
+        mb.setContentsMargins(0, 0, 0, 0)
+        mb.setSpacing(4)
+        self.mode_fast = QRadioButton("⚡ Cập nhật nhanh: chỉ chép bài mới, bỏ bài đã xóa khỏi danh sách, đánh số lại")
+        self.mode_full = QRadioButton("Xuất lại toàn bộ (chậm hơn, nhưng thứ tự ghi trên USB luôn đúng thứ tự danh sách)")
+        self.mode_fast.setChecked(True)
+        self.mode_fast.toggled.connect(self.update_preview)
+        self.mode_info = QLabel()
+        self.mode_info.setWordWrap(True)
+        self.mode_info.setTextFormat(Qt.RichText)
+        mb.addWidget(self.mode_fast)
+        mb.addWidget(self.mode_full)
+        mb.addWidget(self.mode_info)
+        self.mode_box.setVisible(False)
+        lay.addWidget(self.mode_box)
+
         self.summary = QLabel()
         self.summary.setObjectName("muted")
         lay.addWidget(self.summary)
@@ -310,7 +329,24 @@ class ExportDialog(QDialog):
             self.btn_go.setEnabled(False)
             return
         srcs = [s["path"] for s in self.win.db.list_sources()]
-        chk = exporter.check_target(self.exportable, self.skipped, root, opts, srcs)
+        self.plan = update.plan_update(self.exportable, root, opts) if self.exportable and opts.folder else None
+        self.mode_box.setVisible(self.plan is not None)
+        fast = self.plan is not None and self.mode_fast.isChecked()
+        if self.plan is not None:
+            p = self.plan
+            info = (f"Giữ nguyên {len(p.reuse)} bài · thêm {len(p.new)} bài mới · bỏ {len(p.remove)} bài · "
+                    f"đổi số thứ tự {p.renames} bài.")
+            if p.unknown:
+                info += f" ({len(p.unknown)} file lạ trong thư mục sẽ không bị đụng tới.)"
+            if fast and not p.append_only:
+                info += ('<br><span style="color:#f0b429">⚠ Có bài bị bỏ/chèn/đổi thứ tự: tên file vẫn đúng số thứ tự, '
+                         'nhưng thứ tự ghi trên USB có thể không khớp. Loa phát theo thứ tự ghi (không theo tên) có thể '
+                         'phát lệch; chọn «Xuất lại toàn bộ» nếu cần chắc chắn.</span>')
+            elif fast:
+                info += '<br><span style="color:#5fd38d">✔ Chỉ thêm vào cuối: thứ tự ghi trên USB vẫn đúng.</span>'
+            self.mode_info.setText(info)
+        chk = exporter.check_target(self.exportable, self.skipped, root, opts, srcs,
+                                    only_new_size=self.plan.new_size if fast else None)
         lines = [f'<span style="color:#ff6b6b">✖ {e}</span>' for e in chk.errors]
         lines += [f'<span style="color:#f0b429">⚠ {w}</span>' for w in chk.warnings]
         if chk.fs:
@@ -325,7 +361,16 @@ class ExportDialog(QDialog):
         ids = {t.source_id for t in self.exportable}
         if not self.win.ensure_passwords(ids):
             return
-        if (root / opts.folder).exists():
+        if self.plan is not None and self.mode_fast.isChecked():
+            p = self.plan
+            if QMessageBox.question(self, "Cập nhật thư mục trên USB",
+                                    f"Giữ nguyên {len(p.reuse)} bài, thêm {len(p.new)} bài mới, bỏ {len(p.remove)} bài, "
+                                    f"đổi số thứ tự {p.renames} bài.\n\nTiếp tục?") != QMessageBox.Yes:
+                return
+            fast_job = True
+        else:
+            fast_job = False
+        if not fast_job and (root / opts.folder).exists():
             if QMessageBox.question(self, "Thay thế thư mục",
                                     f"Thư mục «{opts.folder}» trên USB đã có. Nội dung cũ sẽ được thay thế bằng "
                                     "danh sách này sau khi xuất thành công (nếu lỗi, bản cũ vẫn giữ nguyên).\n\nTiếp tục?") != QMessageBox.Yes:
@@ -334,7 +379,8 @@ class ExportDialog(QDialog):
         ok, sk = self.exportable, self.skipped
 
         def job(progress, cancel):
-            return exporter.export(ok, sk, root, opts, provider, progress, cancel)
+            fn = update.update if fast_job else exporter.export
+            return fn(ok, sk, root, opts, provider, progress, cancel)
 
         self.worker = Worker(job, self)
         self.worker.progress.connect(self.on_progress)

@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import manifest
 from .archive import Cancelled
 from .textutil import sanitize_filename
 
@@ -141,8 +142,9 @@ def _inside(child: Path, parent: Path) -> bool:
         return False
 
 
-def check_target(exportable, skipped, root: Path, opts: Options, source_paths=()) -> Check:
-    c = Check(count=len(exportable), total_size=sum(t.size for t in exportable))
+def check_target(exportable, skipped, root: Path, opts: Options, source_paths=(), only_new_size=None) -> Check:
+    """only_new_size: khi cập nhật nhanh, chỉ cần chỗ cho các bài mới (và không thay thế cả thư mục)."""
+    c = Check(count=len(exportable), total_size=sum(t.size for t in exportable) if only_new_size is None else only_new_size)
     folder = opts.folder.strip()
     if not folder or any(ch in folder for ch in '<>:"/\\|?*') or folder in (".", ".."):
         c.errors.append("Tên thư mục đích không hợp lệ.")
@@ -176,7 +178,7 @@ def check_target(exportable, skipped, root: Path, opts: Options, source_paths=()
     if skipped:
         c.warnings.append(f"{len(skipped)} bài sẽ bị bỏ qua (nguồn thiếu hoặc lỗi).")
     final = root / folder
-    if final.is_dir():
+    if final.is_dir() and only_new_size is None:
         try:
             c.existing = sum(1 for _ in final.iterdir())
         except OSError:
@@ -254,6 +256,86 @@ def _rm(p: Path):
     shutil.rmtree(p, ignore_errors=True)
 
 
+def copy_tracks(items, provider, cancel, progress, folder: Path, namer, res) -> list:
+    """Chép lần lượt các bài vào `folder` (tuần tự để thứ tự ghi khớp thứ tự đặt).
+    items: [(tag, track)]; namer(tag, track, số bài đã chép thành công) -> tên file.
+    Giải nén nhóm kế tiếp ở nền trong lúc ghi nhóm hiện tại. Trả về [(tag, tên file, track)] của các bài thành công;
+    bài lỗi đọc nguồn được thêm vào res.failed."""
+    total = len(items)
+    out, processed = [], 0
+    windows, i = [], 0
+    while i < total:
+        win, acc = [], 0
+        while i < total and len(win) < 25 and (acc < 500 * 1024 * 1024 or not win):
+            win.append(items[i])
+            acc += items[i][1].size
+            i += 1
+        windows.append(win)
+    stop = threading.Event()
+    either = _Either(cancel, stop)
+    pool = ThreadPoolExecutor(max_workers=1)
+    syncer = ThreadPoolExecutor(max_workers=2)     # ép ghi xuống USB song song với việc ghi file kế tiếp
+    futs = {}
+
+    def submit(k):
+        if k < len(windows) and k not in futs:
+            futs[k] = pool.submit(provider.materialize, [t for _tag, t in windows[k]], either)
+
+    try:
+        submit(0)
+        for k, win in enumerate(windows):
+            batch = futs.pop(k).result()
+            submit(k + 1)
+            written = []
+            try:
+                for tag, t in win:
+                    if cancel is not None and cancel.is_set():
+                        raise Cancelled()
+                    processed += 1
+                    if t.id in batch.errors:
+                        res.failed.append((t, batch.errors[t.id]))
+                        progress(processed, total, f"Lỗi: {t.shown_title}")
+                        continue
+                    name = namer(tag, t, len(out))
+                    dst = folder / name
+                    progress(processed, total, name)
+                    try:
+                        _copy(batch.paths[t.id], dst, cancel)
+                        if dst.stat().st_size != batch.paths[t.id].stat().st_size:
+                            raise OSError("Kích thước file ghi ra không khớp.")
+                    except ReadError as e:
+                        try:
+                            dst.unlink()
+                        except OSError:
+                            pass
+                        res.failed.append((t, f"Không đọc được file nguồn: {e}"))
+                        continue
+                    except Cancelled:
+                        raise
+                    except OSError as e:
+                        raise ExportAbort(_write_error(e))
+                    written.append(syncer.submit(_sync_one, dst))
+                    out.append((tag, name, t))
+                try:
+                    for f in written:          # chờ ép ghi xong cả nhóm trước khi sang nhóm sau
+                        f.result()
+                except OSError as e:
+                    raise ExportAbort(_write_error(e))
+            finally:
+                batch.cleanup()
+    finally:
+        # dừng và dọn nhóm đang giải nén dở ở nền (khi hủy hoặc lỗi)
+        stop.set()
+        for f in list(futs.values()):
+            try:
+                f.result().cleanup()
+            except Exception:  # noqa: BLE001
+                pass
+        pool.shutdown(wait=True)
+        syncer.shutdown(wait=True)
+    return out
+
+
 def export(exportable, skipped, root: Path, opts: Options, provider, progress=None, cancel=None) -> Result:
     t0 = time.time()
     progress = progress or (lambda *a: None)
@@ -271,81 +353,15 @@ def export(exportable, skipped, root: Path, opts: Options, provider, progress=No
                 raise ExportAbort(f"Thư mục «{stage.name}» đã tồn tại và không phải do phần mềm tạo; không dám xóa.")
         stage.mkdir()
         (stage / MARKER).write_text("USB Music Manager staging folder", encoding="utf-8")
-        counter, i, processed = 0, 0, 0
-        windows = []
-        while i < total:
-            win, acc = [], 0
-            while i < total and len(win) < 25 and (acc < 500 * 1024 * 1024 or not win):
-                win.append(exportable[i])
-                acc += exportable[i].size
-                i += 1
-            windows.append(win)
-        # Giải nén nhóm kế tiếp ở nền trong lúc đang ghi nhóm hiện tại (thứ tự ghi lên USB vẫn tuần tự).
-        stop = threading.Event()
-        either = _Either(cancel, stop)
-        pool = ThreadPoolExecutor(max_workers=1)
-        syncer = ThreadPoolExecutor(max_workers=2)     # ép ghi xuống USB song song với việc ghi file kế tiếp
-        futs = {}
-
-        def submit(k):
-            if k < len(windows) and k not in futs:
-                futs[k] = pool.submit(provider.materialize, windows[k], either)
-
-        try:
-            submit(0)
-            for k, win in enumerate(windows):
-                batch = futs.pop(k).result()
-                submit(k + 1)
-                written = []
-                try:
-                    for t in win:
-                        if cancel is not None and cancel.is_set():
-                            raise Cancelled()
-                        processed += 1
-                        if t.id in batch.errors:
-                            res.failed.append((t, batch.errors[t.id]))
-                            progress(processed, total, f"Lỗi: {t.shown_title}")
-                            continue
-                        name = dest_name(counter + 1, width, t, opts)
-                        dst = stage / name
-                        progress(processed, total, name)
-                        try:
-                            _copy(batch.paths[t.id], dst, cancel)
-                            if dst.stat().st_size != batch.paths[t.id].stat().st_size:
-                                raise OSError("Kích thước file ghi ra không khớp.")
-                        except ReadError as e:
-                            try:
-                                dst.unlink()
-                            except OSError:
-                                pass
-                            res.failed.append((t, f"Không đọc được file nguồn: {e}"))
-                            continue
-                        except Cancelled:
-                            raise
-                        except OSError as e:
-                            raise ExportAbort(_write_error(e))
-                        written.append(syncer.submit(_sync_one, dst))
-                        counter += 1
-                        res.exported.append((counter, name, t))
-                    try:
-                        for f in written:          # chờ ép ghi xong cả nhóm trước khi sang nhóm sau
-                            f.result()
-                    except OSError as e:
-                        raise ExportAbort(_write_error(e))
-                finally:
-                    batch.cleanup()
-        finally:
-            # dừng và dọn nhóm đang giải nén dở ở nền (khi hủy hoặc lỗi)
-            stop.set()
-            for f in list(futs.values()):
-                try:
-                    f.result().cleanup()
-                except Exception:  # noqa: BLE001
-                    pass
-            pool.shutdown(wait=True)
-            syncer.shutdown(wait=True)
+        out = copy_tracks([(None, t) for t in exportable], provider, cancel, progress, stage,
+                          lambda tag, t, counter: dest_name(counter + 1, width, t, opts), res)
+        res.exported = [(n, name, t) for n, (_tag, name, t) in enumerate(out, 1)]
         if not res.exported:
             raise ExportAbort("Không xuất được bài nào; thư mục cũ được giữ nguyên.")
+        try:
+            manifest.write_manifest(stage, [(name, t) for _n, name, t in res.exported])
+        except OSError:
+            pass                      # không có danh mục thì lần sau chỉ cần xuất toàn bộ
         # --- hoán đổi
         try:
             (stage / MARKER).unlink()

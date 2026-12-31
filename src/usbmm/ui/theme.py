@@ -2,7 +2,7 @@ QSS = """
 * { font-family: "Segoe UI", sans-serif; font-size: 10pt; }
 QWidget { background: #14161c; color: #e6e8ee; }
 QMainWindow, QDialog { background: #14161c; }
-QLabel, QCheckBox { background: transparent; }
+QLabel, QCheckBox, QRadioButton { background: transparent; }
 QLabel#title { font-size: 12pt; font-weight: 600; color: #ffffff; }
 QLabel#hint, QLabel#muted { color: #8b93a7; }
 QLabel#ok { color: #5fd38d; }
@@ -48,6 +48,9 @@ QMenu { background: #232735; border: 1px solid #353b50; }
 QMenu::item { padding: 6px 22px; }
 QMenu::item:selected { background: #34508f; }
 QCheckBox::indicator { width: 16px; height: 16px; }
+QRadioButton { background: transparent; spacing: 8px; }
+QRadioButton::indicator { width: 12px; height: 12px; border: 2px solid #8b93a7; border-radius: 8px; background: #14161c; }
+QRadioButton::indicator:checked { background: #4c7dff; border: 2px solid #ffffff; }
 QStatusBar { background: #101218; color: #8b93a7; }
 QSplitter::handle { background: #14161c; }
 """
