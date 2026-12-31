@@ -15,7 +15,7 @@ from ..db import Database
 from ..paths import app_dir, data_dir, tmp_dir
 from ..provider import Provider
 from ..textutil import fmt_duration, fmt_size, natural_key
-from .dialogs import ExportDialog, SourcesDialog
+from .dialogs import ExportDialog, ExportedDialog, SourcesDialog
 from .models import ExportList, LibraryModel, SourceTree
 from .player import PlayerBar
 from .workers import Worker
@@ -205,14 +205,15 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setStretchLastSection(False)
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        for i, w in enumerate((0, 100, 80, 68, 58, 72, 80)):
+        for i, w in enumerate((0, 100, 80, 86, 80, 90, 80)):
             if i:
                 self.table.setColumnWidth(i, w)
         h.setSectionResizeMode(0, QHeaderView.Stretch)
         for i in range(1, 7):
             h.setSectionResizeMode(i, QHeaderView.Interactive)
         h.setMinimumSectionSize(40)
-        self.table.setColumnHidden(2, True)            # cột Album ẩn mặc định để tên bài rộng rãi
+        for c in (2, 6):                                # Album và Nguồn ẩn mặc định để tên bài rộng rãi (chuột phải tiêu đề để bật)
+            self.table.setColumnHidden(c, True)
         h.setContextMenuPolicy(Qt.CustomContextMenu)
         h.customContextMenuRequested.connect(self._header_menu)
         self.table.setWordWrap(False)
@@ -293,6 +294,10 @@ class MainWindow(QMainWindow):
         bc = QPushButton("Xóa tất cả")
         bc.clicked.connect(self.clear_list)
         row.addWidget(bc)
+        bv = QPushButton("📋 Xem đã xuất")
+        bv.setToolTip("Xem các file đã xuất trên USB (thư mục PLAY) theo đúng thứ tự thiết bị sẽ thấy")
+        bv.clicked.connect(lambda: ExportedDialog(self).exec())
+        row.addWidget(bv)
         row.addStretch(1)
         self.btn_export = QPushButton("💾  Xuất ra USB…")
         self.btn_export.setObjectName("primary")

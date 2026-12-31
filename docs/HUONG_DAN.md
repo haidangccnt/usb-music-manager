@@ -22,7 +22,7 @@ thành các file thật được đánh số `001 - …`, `002 - …`, `003 - �
 1. **Thêm nguồn nhạc**: bấm *＋ Thêm file nén…* hoặc *＋ Thêm thư mục…*, hoặc kéo thả file/thư mục vào cửa sổ. Có thể chọn nhiều file nén cùng lúc.
    Phần mềm chỉ đọc danh sách bài trong file nén, **không giải nén cả file**. Lần sau thêm nhạc mới, chỉ bài mới được quét thêm.
    Với file nén, danh sách bài hiện **ngay** (tên bài lấy từ tên file); sau đó phần mềm đọc tiếp ca sĩ, album, thời lượng ở nền (có thanh tiến độ, bấm *Hủy* nếu không cần; lần quét sau sẽ đọc tiếp). File RAR/7Z dạng solid lớn đọc bước này khá lâu.
-   Chuột phải vào tiêu đề bảng để bật/tắt cột (cột Album ẩn mặc định).
+   Chuột phải vào tiêu đề bảng để bật/tắt cột (Album và Nguồn ẩn mặc định).
 2. **Tìm bài**: gõ vào ô tìm kiếm (không cần gõ dấu, không phân biệt hoa thường). Bấm tiêu đề cột để sắp xếp.
 3. **Chọn bài vào Danh sách xuất**: chọn một hoặc nhiều bài (Ctrl / Shift) rồi nhấp đúp, bấm *Thêm vào danh sách xuất ➜*, hoặc kéo thả sang bên phải. Một bài có thể thêm nhiều lần.
    - **Cả thư mục / cả file nén một lần**: ở cây bên trái thư viện (Nguồn › thư mục con), **kéo cả thư mục (hoặc cả nguồn) sang Danh sách xuất**, hoặc bấm chuột phải vào nó → *Thêm cả thư mục này…* (nhấp đúp chỉ mở/đóng thư mục, không thêm bài). Toàn bộ bài bên trong (kể cả thư mục con) được thêm theo thứ tự tên tự nhiên (Bài 2 trước Bài 10). Bấm vào một thư mục để chỉ xem bài của thư mục đó.
@@ -30,6 +30,7 @@ thành các file thật được đánh số `001 - …`, `002 - …`, `003 - �
 5. **Nghe thử**: nhấp đúp bài trong danh sách (phát tiếp bài sau), hoặc chọn bài ở thư viện rồi bấm *▶ Nghe thử*. Có tua, âm lượng, thời gian đã phát / còn lại.
 6. **Xuất ra USB**: bấm *💾 Xuất ra USB…*, kiểm tra danh sách xem trước (đúng thứ tự thiết bị sẽ thấy), cảnh báo nếu có, rồi bấm *Xuất ra USB*.
    Sau khi xong, hãy "Safely Remove / Eject" USB rồi mới rút.
+   Xuất xong, phần mềm tự mở danh sách các file vừa ghi trên USB. Muốn xem lại sau này, bấm *📋 Xem đã xuất* (cạnh nút Xuất).
 
 Danh sách xuất **tự động lưu**. Dùng ô chọn phía trên danh sách để tạo nhiều danh sách độc lập (＋), đổi tên (✎), nhân bản (⧉), xóa (🗑).
 
