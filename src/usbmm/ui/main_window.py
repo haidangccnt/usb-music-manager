@@ -203,12 +203,16 @@ class MainWindow(QMainWindow):
         h = self.table.horizontalHeader()
         h.setStretchLastSection(False)
         h.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        for i, w in enumerate((0, 130, 100, 85, 75, 85, 120)):
+        for i, w in enumerate((0, 100, 80, 68, 58, 72, 80)):
             if i:
                 self.table.setColumnWidth(i, w)
         h.setSectionResizeMode(0, QHeaderView.Stretch)
         for i in range(1, 7):
             h.setSectionResizeMode(i, QHeaderView.Interactive)
+        h.setMinimumSectionSize(40)
+        self.table.setColumnHidden(2, True)            # cột Album ẩn mặc định để tên bài rộng rãi
+        h.setContextMenuPolicy(Qt.CustomContextMenu)
+        h.customContextMenuRequested.connect(self._header_menu)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.ElideRight)
         self.table.doubleClicked.connect(lambda *_: self.add_selected())
@@ -502,12 +506,26 @@ class MainWindow(QMainWindow):
         w.start()
 
     def on_scan_progress(self, d, t, msg):
+        if msg == "__listed__":          # danh sách bài trong file nén đã ghi xong: hiện ngay lên thư viện
+            self.refresh_all()
+            self.sb_label.setText("Đã có danh sách bài. Đang đọc thông tin chi tiết (ca sĩ, thời lượng) ở nền…")
+            return
         if t:
             self.sb_bar.setRange(0, t)
             self.sb_bar.setValue(d)
         else:
             self.sb_bar.setRange(0, 0)
         self.sb_label.setText(msg)
+
+    def _header_menu(self, pos):
+        """Chuột phải vào tiêu đề cột: bật/tắt cột."""
+        m = QMenu(self)
+        for i in range(1, self.model.columnCount()):
+            a = m.addAction(str(self.model.headerData(i, Qt.Horizontal, Qt.DisplayRole)))
+            a.setCheckable(True)
+            a.setChecked(not self.table.isColumnHidden(i))
+            a.triggered.connect(lambda chk, c=i: self.table.setColumnHidden(c, not chk))
+        m.exec(self.table.horizontalHeader().mapToGlobal(pos))
 
     def cancel_scan(self):
         aw = getattr(self, "_auto_worker", None)

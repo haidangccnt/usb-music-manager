@@ -132,9 +132,12 @@ def scan_source(db, sid: int, password=None, progress=None, cancel=None, force=F
     total = len(todo)
     done = 0
 
+    seen: set[str] = set()      # bài đã ghi trong lần quét này (tránh đếm hai lần ở bước ghi nhanh + đọc tag)
+
     def commit(rows):
-        new = sum(1 for r in rows if r["inner"] not in existing)
+        new = sum(1 for r in rows if r["inner"] not in existing and r["inner"] not in seen)
         db.upsert_tracks(sid, rows)
+        seen.update(r["inner"] for r in rows)
         res.added += new
         res.updated += len(rows) - new
 
@@ -154,6 +157,14 @@ def scan_source(db, sid: int, password=None, progress=None, cancel=None, force=F
             if batch:
                 commit(batch)
         else:
+            # Bước 1 (nhanh): ghi ngay toàn bộ bài theo danh sách trong file nén, tên bài lấy từ tên file.
+            # Thư viện dùng được ngay, không phải đợi giải nén. Dấu "|q" ở stamp = chưa đọc thông tin chi tiết,
+            # nên lần quét sau (hoặc sau khi hủy) sẽ đọc tiếp.
+            for j in range(0, total, 2000):
+                commit([_tag_row(k, None, found[k][0], found[k][1] + "|q") for k in todo[j:j + 2000]])
+            if total:
+                progress(0, 0, "__listed__")
+            # Bước 2 (chậm, chạy nền): giải nén tạm từng nhóm để đọc tag (ca sĩ, album, thời lượng).
             i = 0
             while i < total:
                 if cancel is not None and cancel.is_set():
@@ -182,7 +193,7 @@ def scan_source(db, sid: int, password=None, progress=None, cancel=None, force=F
                     shutil.rmtree(tmp, ignore_errors=True)
     except Cancelled:
         res.cancelled = True
-        db.set_source_status(sid, "partial", "Quét chưa xong (đã hủy). Chọn 'Quét lại' để tiếp tục.")
+        db.set_source_status(sid, "partial", "Chưa đọc xong thông tin chi tiết (ca sĩ, thời lượng); các bài vẫn dùng được. Chọn 'Quét lại' để đọc tiếp.")
         return res
 
     absent = [k for k in existing if k not in found and not existing[k][3]]

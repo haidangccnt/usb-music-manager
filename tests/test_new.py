@@ -239,3 +239,42 @@ def test_usb_find_phase_shows_progress_bar_and_can_cancel(app, tmp_path, monkeyp
     assert db.list_sources() == []                                # hủy thì không tự thêm nguồn nào
     assert "hủy" in w.sb_label.text().lower()
     w.close()
+
+
+def test_archive_scan_lists_tracks_first_then_reads_tags_resumable(tmp_path):
+    z = tmp_path / "z"
+    make_wav(z / "Album" / "01 file.wav", 0.2, title="Tên Trong Tag")
+    make_wav(z / "Album" / "02 file.wav", 0.2, title="Tag Hai")
+    make_archive(tmp_path / "A.7z", z)
+    db = Database(tmp_path / "lib.db")
+    sid = db.add_source(str(tmp_path / "A.7z"), "archive")
+    import threading
+    cancel = threading.Event()
+    seen = []
+
+    def prog(d, t, msg):
+        seen.append(msg)
+        if msg == "__listed__":
+            cancel.set()                       # hủy ngay sau bước ghi nhanh
+    r = scanner.scan_source(db, sid, progress=prog, cancel=cancel)
+    assert "__listed__" in seen and r.cancelled
+    rows = sorted(t.shown_title for t in db.search("", None, ""))
+    assert rows == ["01 file", "02 file"]      # đã có bài dùng được, tên lấy từ tên file
+    assert db.get_source(sid)["status"] == "partial"
+    # quét lại: đọc tiếp tag, không đếm bài hai lần
+    r2 = scanner.scan_source(db, sid)
+    assert sorted(t.shown_title for t in db.search("", None, "")) == ["Tag Hai", "Tên Trong Tag"]
+    assert db.count_tracks() == 2 and db.get_source(sid)["status"] == "ok"
+
+
+def test_name_column_is_wide_enough(app, tmp_path):
+    from usbmm.ui.main_window import MainWindow
+    w = MainWindow(Database(tmp_path / "lib.db"))
+    w.resize(1100, 700)
+    w.show()
+    for _ in range(5):
+        app.processEvents()
+    h = w.table.horizontalHeader()
+    assert h.sectionSize(0) >= 220, h.sectionSize(0)
+    assert w.table.isColumnHidden(2)           # Album ẩn mặc định
+    w.close()
