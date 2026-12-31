@@ -110,9 +110,21 @@ class MainWindow(QMainWindow):
         def done(found):
             self._auto_worker = None
             cands = autoscan.new_candidates(self.db, found)
+            # nguồn đã có nhưng chưa quét xong lần trước (đóng phần mềm giữa chừng...): quét tiếp
+            pending = [x["id"] for x in self.db.list_sources()
+                       if x["status"] in ("new", "partial") and Path(x["path"]).exists()]
             if cands:
                 self.sb_label.setText(f"Tự thêm {len(cands)} nguồn nhạc tìm thấy trên USB…")
-                self.add_paths([str(p) for p in cands])   # thêm và quét luôn, không hỏi
+                if not self.add_paths([str(p) for p in cands]) and pending:   # thêm và quét luôn, không hỏi
+                    self.start_scan(pending)
+            elif pending:
+                self.sb_label.setText("Đang quét tiếp các nguồn chưa quét xong…")
+                self.start_scan(pending)
+            else:
+                n_src = len(self.db.list_sources())
+                self.sb_label.setText(
+                    f"Đã dò xong USB: không có nguồn mới. Thư viện có {n_src} nguồn, {self.db.count_tracks()} bài."
+                    if n_src else "Đã dò xong USB: không tìm thấy file nén hay thư mục nhạc nào.")
 
         w.done.connect(done)
         w.failed.connect(lambda m: self.sb_label.setText("Không quét được USB: " + m))
@@ -293,12 +305,12 @@ class MainWindow(QMainWindow):
         counts: dict = {}
         names: dict = {}
         for s in self.db.list_sources():
-            mark = "⚠ " if s["status"] == "missing" else ""
+            mark = "⚠ " if s["status"] in ("missing", "error", "password", "partial") else ""
             icon = "📁" if s["kind"] == "folder" else "📦"
             names[(s["id"], "")] = f"{mark}{icon} {Path(s['path']).name or s['path']}"
             it = QTreeWidgetItem(root)
             it.setData(0, Qt.UserRole, (s["id"], ""))
-            it.setToolTip(0, s["path"])
+            it.setToolTip(0, s["path"] + ((chr(10) + s["message"]) if s["message"] else ""))
             nodes[(s["id"], "")] = it
             counts[(s["id"], "")] = 0
         rows = sorted(self.db.all_inners(), key=lambda r: (r[0], natural_key(r[1])))
@@ -320,8 +332,13 @@ class MainWindow(QMainWindow):
                     names[key] = "📂 " + p
                 counts[key] += 1
                 parent = nodes[key]
+        why = {}
+        for s in self.db.list_sources():
+            if counts.get((s["id"], ""), 0) == 0:
+                st = s["status"]
+                why[(s["id"], "")] = (" — " + (s["message"] or "lỗi")) if st in ("error", "password", "partial", "missing")                     else (" — chưa quét xong" if st == "new" else " — không có bài nhạc nào")
         for key, it in nodes.items():
-            it.setText(0, f"{names.get(key, '')} ({counts[key]})")
+            it.setText(0, f"{names.get(key, '')} ({counts[key]}){why.get(key, '')}")
         root.setExpanded(True)
         sel = nodes.get(want, root) if want != (None, "") else root
         self.tree.setCurrentItem(sel)

@@ -177,3 +177,29 @@ def test_open_from_usb_fills_library_automatically(app, tmp_path, monkeypatch):
     w2 = mw.MainWindow(db, autostart=True)
     pump(3)
     assert [Path(s["path"]).name for s in db.list_sources()] == ["Tuyen tap.7z"]
+
+
+def test_usb_status_label_cleared_when_nothing_new(app, tmp_path, monkeypatch):
+    """Lỗi người dùng gặp: USB đã có nguồn trong thư viện -> dòng 'Đang tìm nhạc trên USB…' không được kẹt mãi."""
+    import time
+    from usbmm.ui import main_window as mw
+    usb = tmp_path / "USB"
+    appdir = usb / "USBMusicManager"
+    appdir.mkdir(parents=True)
+    z = tmp_path / "zb"
+    z.mkdir()
+    (z / "ghi chu.txt").write_text("khong co nhac")
+    make_archive(usb / "USB.7z", z)                      # file nén không có bài nhạc nào
+    monkeypatch.setattr(autoscan, "app_usb_root", lambda: usb)
+    monkeypatch.setattr(mw, "app_dir", lambda: appdir)
+    db = Database(tmp_path / "lib.db")
+    db.add_source(str(usb / "USB.7z"), "archive")        # đã có sẵn trong thư viện
+    w = mw.MainWindow(db, autostart=True)
+    end = time.time() + 15
+    while time.time() < end and (getattr(w, "_auto_worker", 1) is not None or w.scan_worker is not None):
+        app.processEvents()
+        time.sleep(0.05)
+    app.processEvents()
+    assert "Đang tìm" not in w.sb_label.text()          # không kẹt ở dòng cũ
+    assert w.db.list_sources()[0]["status"] == "ok"      # nguồn chưa quét xong lần trước đã được quét tiếp
+    assert "không có bài nhạc" in w.tree.topLevelItem(0).child(0).text(0)
