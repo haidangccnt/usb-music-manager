@@ -203,3 +203,39 @@ def test_usb_status_label_cleared_when_nothing_new(app, tmp_path, monkeypatch):
     assert "Đang tìm" not in w.sb_label.text()          # không kẹt ở dòng cũ
     assert w.db.list_sources()[0]["status"] == "ok"      # nguồn chưa quét xong lần trước đã được quét tiếp
     assert "không có bài nhạc" in w.tree.topLevelItem(0).child(0).text(0)
+
+
+def test_usb_find_phase_shows_progress_bar_and_can_cancel(app, tmp_path, monkeypatch):
+    import threading, time
+    from usbmm.ui import main_window as mw
+    usb = tmp_path / "USB"
+    appdir = usb / "USBMusicManager"
+    appdir.mkdir(parents=True)
+    make_wav(usb / "Nhac" / "a.wav", 0.2)
+    gate = threading.Event()
+    real = autoscan.find_archives
+
+    def slow(root, skip=(), **kw):
+        gate.wait(10)                        # giả lập USB dò chậm
+        return real(root, skip, **kw)
+    monkeypatch.setattr(autoscan, "find_archives", slow)
+    monkeypatch.setattr(autoscan, "app_usb_root", lambda: usb)
+    monkeypatch.setattr(mw, "app_dir", lambda: appdir)
+    db = Database(tmp_path / "lib.db")
+    w = mw.MainWindow(db, autostart=True)
+    w.show()
+    end = time.time() + 5
+    while time.time() < end and getattr(w, "_auto_worker", None) is None:
+        app.processEvents(); time.sleep(0.02)
+    assert w.sb_bar.isVisible() and w.sb_cancel.isVisible()      # có thanh tiến độ + nút Hủy khi đang dò
+    assert w.sb_bar.maximum() == 0                                # dạng chạy qua lại
+    w.cancel_scan()
+    gate.set()
+    end = time.time() + 10
+    while time.time() < end and getattr(w, "_auto_worker", None) is not None:
+        app.processEvents(); time.sleep(0.02)
+    app.processEvents()
+    assert not w.sb_bar.isVisible() and not w.sb_cancel.isVisible()
+    assert db.list_sources() == []                                # hủy thì không tự thêm nguồn nào
+    assert "hủy" in w.sb_label.text().lower()
+    w.close()

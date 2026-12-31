@@ -107,8 +107,17 @@ class MainWindow(QMainWindow):
         w = Worker(job, self)
         self._auto_worker = w
 
-        def done(found):
+        def finish_find():
             self._auto_worker = None
+            if self.scan_worker is None:
+                self.sb_bar.setVisible(False)
+                self.sb_cancel.setVisible(False)
+
+        def done(found):
+            finish_find()
+            if w.cancel_event.is_set():
+                self.sb_label.setText("Đã hủy dò USB.")
+                return
             cands = autoscan.new_candidates(self.db, found)
             # nguồn đã có nhưng chưa quét xong lần trước (đóng phần mềm giữa chừng...): quét tiếp
             pending = [x["id"] for x in self.db.list_sources()
@@ -127,8 +136,15 @@ class MainWindow(QMainWindow):
                     if n_src else "Đã dò xong USB: không tìm thấy file nén hay thư mục nhạc nào.")
 
         w.done.connect(done)
-        w.failed.connect(lambda m: self.sb_label.setText("Không quét được USB: " + m))
+        def failed(m):
+            finish_find()
+            self.sb_label.setText("Không quét được USB: " + m)
+
+        w.failed.connect(failed)
         self.sb_label.setText("Đang tìm nhạc trên USB…")
+        self.sb_bar.setRange(0, 0)        # thanh chạy qua lại: chưa biết trước số lượng
+        self.sb_bar.setVisible(True)
+        self.sb_cancel.setVisible(True)
         w.start()
 
     # ------------------------------------------------------------------ dựng giao diện
@@ -494,6 +510,10 @@ class MainWindow(QMainWindow):
         self.sb_label.setText(msg)
 
     def cancel_scan(self):
+        aw = getattr(self, "_auto_worker", None)
+        if aw is not None:
+            aw.cancel()
+            self.sb_label.setText("Đang hủy dò USB…")
         if self.scan_worker:
             self.scan_worker.cancel()
             self.sb_label.setText("Đang hủy…")
