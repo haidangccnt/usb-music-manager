@@ -13,7 +13,9 @@ import ctypes
 import errno
 import os
 import shutil
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -218,8 +220,28 @@ def _copy(src: Path, dst: Path, cancel):
                 fo.write(buf)
                 if cancel is not None and cancel.is_set():
                     raise Cancelled()
-            fo.flush()
-            os.fsync(fo.fileno())
+            fo.flush()   # không ép ghi xuống ổ từng file (chậm); ép một lượt sau mỗi nhóm bài trong _sync_files
+
+
+def _sync_one(p):
+    with open(p, "rb+") as f:
+        os.fsync(f.fileno())
+
+
+def _sync_files(paths):
+    """Ép dữ liệu xuống USB cho một nhóm file đã ghi (tuần tự)."""
+    for p in paths:
+        _sync_one(p)
+
+
+class _Either:
+    """Sự kiện hủy gộp: người dùng bấm Hủy HOẶC xuất đã dừng (để dừng luôn việc giải nén nền)."""
+
+    def __init__(self, a, b):
+        self.a, self.b = a, b
+
+    def is_set(self):
+        return bool((self.a is not None and self.a.is_set()) or self.b.is_set())
 
 
 def _write_error(e: OSError) -> str:
@@ -250,44 +272,78 @@ def export(exportable, skipped, root: Path, opts: Options, provider, progress=No
         stage.mkdir()
         (stage / MARKER).write_text("USB Music Manager staging folder", encoding="utf-8")
         counter, i, processed = 0, 0, 0
+        windows = []
         while i < total:
             win, acc = [], 0
-            while i < total and len(win) < 25 and (acc < 800 * 1024 * 1024 or not win):
+            while i < total and len(win) < 25 and (acc < 500 * 1024 * 1024 or not win):
                 win.append(exportable[i])
                 acc += exportable[i].size
                 i += 1
-            batch = provider.materialize(win, cancel)
-            try:
-                for t in win:
-                    if cancel is not None and cancel.is_set():
-                        raise Cancelled()
-                    processed += 1
-                    if t.id in batch.errors:
-                        res.failed.append((t, batch.errors[t.id]))
-                        progress(processed, total, f"Lỗi: {t.shown_title}")
-                        continue
-                    name = dest_name(counter + 1, width, t, opts)
-                    dst = stage / name
-                    progress(processed, total, name)
-                    try:
-                        _copy(batch.paths[t.id], dst, cancel)
-                        if dst.stat().st_size != batch.paths[t.id].stat().st_size:
-                            raise OSError("Kích thước file ghi ra không khớp.")
-                    except ReadError as e:
+            windows.append(win)
+        # Giải nén nhóm kế tiếp ở nền trong lúc đang ghi nhóm hiện tại (thứ tự ghi lên USB vẫn tuần tự).
+        stop = threading.Event()
+        either = _Either(cancel, stop)
+        pool = ThreadPoolExecutor(max_workers=1)
+        syncer = ThreadPoolExecutor(max_workers=2)     # ép ghi xuống USB song song với việc ghi file kế tiếp
+        futs = {}
+
+        def submit(k):
+            if k < len(windows) and k not in futs:
+                futs[k] = pool.submit(provider.materialize, windows[k], either)
+
+        try:
+            submit(0)
+            for k, win in enumerate(windows):
+                batch = futs.pop(k).result()
+                submit(k + 1)
+                written = []
+                try:
+                    for t in win:
+                        if cancel is not None and cancel.is_set():
+                            raise Cancelled()
+                        processed += 1
+                        if t.id in batch.errors:
+                            res.failed.append((t, batch.errors[t.id]))
+                            progress(processed, total, f"Lỗi: {t.shown_title}")
+                            continue
+                        name = dest_name(counter + 1, width, t, opts)
+                        dst = stage / name
+                        progress(processed, total, name)
                         try:
-                            dst.unlink()
-                        except OSError:
-                            pass
-                        res.failed.append((t, f"Không đọc được file nguồn: {e}"))
-                        continue
-                    except Cancelled:
-                        raise
+                            _copy(batch.paths[t.id], dst, cancel)
+                            if dst.stat().st_size != batch.paths[t.id].stat().st_size:
+                                raise OSError("Kích thước file ghi ra không khớp.")
+                        except ReadError as e:
+                            try:
+                                dst.unlink()
+                            except OSError:
+                                pass
+                            res.failed.append((t, f"Không đọc được file nguồn: {e}"))
+                            continue
+                        except Cancelled:
+                            raise
+                        except OSError as e:
+                            raise ExportAbort(_write_error(e))
+                        written.append(syncer.submit(_sync_one, dst))
+                        counter += 1
+                        res.exported.append((counter, name, t))
+                    try:
+                        for f in written:          # chờ ép ghi xong cả nhóm trước khi sang nhóm sau
+                            f.result()
                     except OSError as e:
                         raise ExportAbort(_write_error(e))
-                    counter += 1
-                    res.exported.append((counter, name, t))
-            finally:
-                batch.cleanup()
+                finally:
+                    batch.cleanup()
+        finally:
+            # dừng và dọn nhóm đang giải nén dở ở nền (khi hủy hoặc lỗi)
+            stop.set()
+            for f in list(futs.values()):
+                try:
+                    f.result().cleanup()
+                except Exception:  # noqa: BLE001
+                    pass
+            pool.shutdown(wait=True)
+            syncer.shutdown(wait=True)
         if not res.exported:
             raise ExportAbort("Không xuất được bài nào; thư mục cũ được giữ nguyên.")
         # --- hoán đổi

@@ -184,3 +184,69 @@ def test_check_target(db, tmp_path):
         t.size = 10 ** 15
     c = exporter.check_target(ok, sk, usb, exporter.Options())
     assert any("dung lượng" in e for e in c.errors)
+
+
+def _big_archive_lib(db, tmp_path, n=60):
+    z = tmp_path / "zbig"
+    for i in range(n):
+        make_wav(z / f"{i:03d}.wav", 0.05, freq=300 + i, title=f"B{i:03d}")
+    arch = tmp_path / "big.7z"
+    make_archive(arch, z)
+    scanner.scan_source(db, db.add_source(str(arch), "archive"))
+    return sorted(db.search(""), key=lambda t: t.inner)
+
+
+def test_pipelined_export_many_windows_order_and_content(db, tmp_path):
+    tracks = _big_archive_lib(db, tmp_path)          # 60 bài = 3 nhóm giải nén nền
+    usb = tmp_path / "USB"
+    usb.mkdir()
+    threads0 = threading.active_count()
+    res, ok = run(tracks, usb)
+    assert res.status == "ok" and len(res.exported) == 60
+    names = sorted(p.name for p in (usb / "PLAY").iterdir())
+    assert names[0] == "001 - B000.wav" and names[-1] == "060 - B059.wav"
+    assert (usb / "PLAY" / "031 - B030.wav").read_bytes() == _src_bytes(tmp_path, "030.wav")
+    assert not any(tmp_dir().iterdir())
+    assert threading.active_count() <= threads0
+
+
+def _src_bytes(tmp_path, name):
+    return (tmp_path / "zbig" / name).read_bytes()
+
+
+def test_pipelined_export_abort_and_cancel_clean_everything(db, tmp_path, monkeypatch):
+    tracks = _big_archive_lib(db, tmp_path)
+    usb = tmp_path / "USB"
+    (usb / "PLAY").mkdir(parents=True)
+    (usb / "PLAY" / "cu.mp3").write_bytes(b"old")
+    threads0 = threading.active_count()
+    real = exporter._copy
+    calls = {"n": 0}
+
+    def flaky(src, dst, cancel):
+        calls["n"] += 1
+        if calls["n"] == 30:                          # đang ở nhóm 2, nhóm 3 có thể đang giải nén nền
+            raise OSError(errno.EIO, "Thiết bị không còn")
+        return real(src, dst, cancel)
+
+    monkeypatch.setattr(exporter, "_copy", flaky)
+    res, _ = run(tracks, usb)
+    assert res.status == "failed"
+    assert (usb / "PLAY" / "cu.mp3").read_bytes() == b"old" and not (usb / "PLAY.__tmp").exists()
+    assert not any(tmp_dir().iterdir()) and threading.active_count() <= threads0
+    # hủy giữa chừng
+    monkeypatch.setattr(exporter, "_copy", real)
+    cancel = threading.Event()
+    n = {"c": 0}
+
+    def cancelling(src, dst, c):
+        n["c"] += 1
+        if n["c"] == 5:
+            cancel.set()
+        return real(src, dst, c)
+
+    monkeypatch.setattr(exporter, "_copy", cancelling)
+    res, _ = run(tracks, usb, cancel=cancel)
+    assert res.status == "cancelled"
+    assert (usb / "PLAY" / "cu.mp3").read_bytes() == b"old" and not (usb / "PLAY.__tmp").exists()
+    assert not any(tmp_dir().iterdir()) and threading.active_count() <= threads0

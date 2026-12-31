@@ -38,6 +38,7 @@ Danh sách xuất **tự động lưu**. Dùng ô chọn phía trên danh sách 
 - Chỉ các bài trong danh sách được ghi vào thư mục `PLAY` (đổi tên được) trên USB. Nhạc gốc **không bao giờ bị sửa hay xóa**.
 - Phần mềm ghi vào thư mục tạm `PLAY.__tmp`, kiểm tra kích thước từng file, **chỉ khi xong hết mới thay thế** `PLAY` cũ. Nếu hết dung lượng, rút USB, hoặc bấm Hủy giữa chừng thì `PLAY` cũ vẫn nguyên vẹn và phần dở dang bị dọn đi (nếu USB bị rút, phần dọn sẽ được làm ở lần xuất sau).
 - File được ghi **tuần tự** vào thư mục mới trống, để cả thứ tự theo tên lẫn thứ tự ghi trong bảng thư mục USB đều trùng với thứ tự bạn đặt (nhiều loa phát theo thứ tự ghi chứ không theo tên).
+- Với bài nằm trong file nén, phần mềm giải nén nhóm bài kế tiếp ở nền trong lúc đang ghi nhóm hiện tại, và ép dữ liệu xuống USB song song với việc ghi file kế tiếp, để xuất nhanh hơn. Tốc độ ghi của chính USB vẫn là giới hạn chính.
 - Giữ nguyên định dạng và dữ liệu âm thanh (không chuyển đổi). Tag (tên bài, ca sĩ…) giữ như file gốc.
 - Tên file: `{số} - {tên bài}{đuôi}`; ký tự không hợp lệ được làm sạch. Mặc định **bỏ dấu tiếng Việt** trong tên file cho loa/đầu máy cũ hiển thị tốt (tắt được).
 - Trước khi xuất, phần mềm kiểm tra: ổ đích còn tồn tại, dung lượng trống, hệ thống file (FAT32 không ghi được file > 4 GB), nguồn còn hay đã bị di chuyển/xóa, đích có nằm trong nguồn nhạc hay không, định dạng có thể loa không hỗ trợ.
