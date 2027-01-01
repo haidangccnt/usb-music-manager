@@ -289,3 +289,51 @@ def test_device_selector_in_export_panel(db, tmp_path, monkeypatch):
     d = dialogs.ExportDialog(w, db.tracks_by_ids(w.current_ids()))
     assert d.current_root() == P(str(usb_f))                           # hộp thoại xuất lấy sẵn thiết bị đang chọn
     w.close()
+
+
+def test_list_marks_exported_pending_and_play_only(db, tmp_path, monkeypatch):
+    """Danh sách bên phải phân biệt: đã có trong PLAY (✓), chưa xuất (＋) và bài chỉ có trong PLAY (✗); không ghi gì vào PLAY."""
+    from pathlib import Path as P
+    from usbmm import exporter as ex
+    from usbmm.ui import main_window as mw
+    _app()
+    src = tmp_path / "S"
+    for i in range(1, 6):
+        make_wav(src / f"b{i}.wav", 0.1, freq=300 + 20 * i, title=f"B{i}")
+    scanner.scan_source(db, db.add_source(str(src), "folder"))
+    by = {t.shown_title: t for t in db.search("")}
+    usb = tmp_path / "E"; usb.mkdir()
+    full([by["B3"], by["B1"], by["B5"]], usb)
+    (usb / "PLAY" / "777 - file la.mp3").write_bytes(b"khong phai nhac trong thu vien")
+    fake = [ex.DriveInfo(str(usb), "USB E", "FAT32", "usb", 10 ** 10, 9 * 10 ** 9)]
+    monkeypatch.setattr(ex, "list_drives", lambda: fake)
+    monkeypatch.setattr(mw, "app_dir", lambda: P("C:\ngoai"))
+    monkeypatch.setattr(mw.QMessageBox, "question", lambda *a, **k: mw.QMessageBox.No)
+    w = mw.MainWindow(db)
+    before = sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in (usb / "PLAY").iterdir())
+    w.insert_tracks([by["B3"].id, by["B2"].id, by["B1"].id], 0)        # B3, B1 đã xuất; B2 chưa; B5 chỉ có trong PLAY
+    w.refresh_play_state()
+    texts = [w.list.item(i).text() for i in range(w.list.count())]
+    assert "✓" in texts[0] and "B3" in texts[0]
+    assert "＋" in texts[1] and "B2" in texts[1]
+    assert "✓" in texts[2] and "B1" in texts[2]
+    extra = [w.extra_list.item(i).text() for i in range(w.extra_list.count())]
+    assert len(extra) == 2 and any("003 - B5" in e for e in extra) and any("file la" in e for e in extra)
+    assert not w.extra_list.isHidden() or not w.isVisible()            # (cửa sổ chưa show: chỉ kiểm tra có dòng)
+    assert "2" in w.legend.text() and "1" in w.legend.text()
+    # thêm B5 vào danh sách -> không còn là "chỉ có trong PLAY"
+    w.insert_tracks([by["B5"].id], w.list.count())
+    extra = [w.extra_list.item(i).text() for i in range(w.extra_list.count())]
+    assert len(extra) == 1 and "file la" in extra[0]
+    assert sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in (usb / "PLAY").iterdir()) == before   # PLAY không bị đổi
+    # PLAY xuất bằng bản cũ (không danh mục): vẫn đánh dấu được và KHÔNG ghi danh mục
+    (usb / "PLAY" / manifest.MANIFEST).unlink()
+    w.refresh_play_state()
+    assert "✓" in w.list.item(0).text()
+    assert not (usb / "PLAY" / manifest.MANIFEST).exists()
+    # USB không có PLAY: không đánh dấu gì
+    import shutil
+    shutil.rmtree(usb / "PLAY")
+    w.refresh_play_state()
+    assert "✓" not in w.list.item(0).text() and "＋" not in w.list.item(0).text() and w.extra_list.count() == 0
+    w.close()

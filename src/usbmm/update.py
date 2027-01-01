@@ -90,9 +90,45 @@ def load_from_folder(db, root: Path, folder_name: str):
     return out, unmatched
 
 
+def read_play_files(db, folder: Path):
+    """Chỉ ĐỌC (không ghi gì vào thư mục): các file đang có trong thư mục đã xuất.
+    Trả về (present, other) hoặc None nếu chưa có thư mục.
+    present = [{name, key, size}] các file nhận diện được (theo danh mục, hoặc theo dung lượng + tên bài nếu xuất bằng bản cũ);
+    other = tên các file còn lại (file lạ, file đã bị sửa...)."""
+    if not folder.is_dir():
+        return None
+    try:
+        sizes = {p.name: p.stat().st_size for p in folder.iterdir()
+                 if p.is_file() and not p.name.startswith((".", "~"))}
+    except OSError:
+        return None
+    files = manifest.read_manifest(folder)
+    if files is None:
+        m = _match_legacy(db, folder)
+        files = m[1] if m else []
+    present = [f for f in files if sizes.get(f["name"]) == f["size"]]
+    names = {f["name"] for f in present}
+    return present, sorted(n for n in sizes if n not in names)
+
+
 def _adopt_legacy(db, folder: Path):
     """Thư mục xuất bằng bản cũ (chưa có danh mục): nhận diện từng file theo dung lượng + tên bài, rồi ghi danh mục
     để lần sau cập nhật nhanh được. Trả về None nếu không nhận diện được file nào."""
+    m = _match_legacy(db, folder)
+    if m is None:
+        return None
+    out, entries, unmatched = m
+    if not out:
+        return out, unmatched if unmatched else None
+    try:
+        manifest._atomic_write(folder / manifest.MANIFEST, {"version": 1, "written": time.time(), "files": entries})
+    except OSError:
+        pass
+    return out, unmatched
+
+
+def _match_legacy(db, folder: Path):
+    """Nhận diện file theo dung lượng + tên bài (không ghi gì). Trả về (tracks, entries, số file không khớp) hoặc None."""
     try:
         found = sorted((p for p in folder.iterdir() if p.is_file() and not p.name.startswith((".", "~"))),
                        key=lambda p: p.name.lower())
@@ -123,13 +159,7 @@ def _adopt_legacy(db, folder: Path):
             continue
         out.append(hit)
         entries.append({"name": p.name, "key": manifest.track_key(hit), "size": size})
-    if not out:
-        return out, unmatched if unmatched else None
-    try:
-        manifest._atomic_write(folder / manifest.MANIFEST, {"version": 1, "written": time.time(), "files": entries})
-    except OSError:
-        pass
-    return out, unmatched
+    return out, entries, unmatched
 
 
 def apply_pending(folder: Path, journal: dict):

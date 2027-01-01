@@ -8,9 +8,9 @@ import re
 
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QInputDialog,
                                QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton,
-                               QSplitter, QTableView, QTreeWidgetItem, QVBoxLayout, QWidget)
+                               QListWidget, QListWidgetItem, QSplitter, QTableView, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import APP_NAME, archive, autoscan, exporter, scanner, update
+from .. import APP_NAME, archive, autoscan, exporter, manifest, scanner, update
 from ..db import Database
 from ..paths import app_dir, data_dir, tmp_dir
 from ..provider import Provider
@@ -41,6 +41,8 @@ class MainWindow(QMainWindow):
         self.cur_pid = 0
         self.scan_worker: Worker | None = None
         self._autoload_done = False
+        self._play_present = None      # các file đang có trong PLAY của USB đang chọn (None = chưa biết)
+        self._play_other: list[str] = []
         self._pw_event = threading.Event()
         self._pw_result = None
         self.playing_from_list = -1
@@ -88,6 +90,7 @@ class MainWindow(QMainWindow):
         self._dev_syncing = False
         self._dev_sig = None
         self.refresh_devices(initial=True)
+        self.refresh_play_state()
         self.refresh_all()
         self._dev_timer = QTimer(self)                       # tự nhận USB mới cắm
         self._dev_timer.timeout.connect(self._poll_devices)
@@ -295,6 +298,22 @@ class MainWindow(QMainWindow):
         self.summary = QLabel("")
         self.summary.setObjectName("hint")
         lay.addWidget(self.summary)
+        self.legend = QLabel("")
+        self.legend.setTextFormat(Qt.RichText)
+        self.legend.setWordWrap(True)
+        self.legend.setObjectName("hint")
+        lay.addWidget(self.legend)
+        self.extra_lbl = QLabel("")
+        self.extra_lbl.setWordWrap(True)
+        self.extra_lbl.setObjectName("hint")
+        lay.addWidget(self.extra_lbl)
+        self.extra_list = QListWidget()
+        self.extra_list.setSelectionMode(QAbstractItemView.NoSelection)
+        self.extra_list.setFocusPolicy(Qt.NoFocus)
+        self.extra_list.setMaximumHeight(110)
+        lay.addWidget(self.extra_list)
+        self.extra_lbl.hide()
+        self.extra_list.hide()
         row = QHBoxLayout()
         bc = QPushButton("Xóa tất cả")
         bc.clicked.connect(self.clear_list)
@@ -445,6 +464,7 @@ class MainWindow(QMainWindow):
     def on_device_changed(self, *_):
         """Người dùng chọn USB khác: danh sách bên phải = các bài đang có trong PLAY của USB đó."""
         root = self.current_device()
+        self.refresh_play_state()
         if root is None:
             return
         got = update.load_from_folder(self.db, root, "PLAY")
@@ -453,6 +473,7 @@ class MainWindow(QMainWindow):
             return
         tracks, unmatched = got
         if [t.id for t in tracks] == self.current_ids():
+            self.refresh_play_state()
             return
         if self.list.count() and QMessageBox.question(
                 self, "Đổi USB", f"Thay danh sách xuất hiện tại bằng {len(tracks)} bài đang có trong PLAY trên {root}?\n\n"
@@ -476,7 +497,21 @@ class MainWindow(QMainWindow):
 
     def sync_list_from(self, root, folder) -> bool:
         """Đồng bộ danh sách xuất theo đúng các file đang có trong thư mục đã xuất (không hỏi, không báo)."""
-        return self.load_from_usb(silent=True, only=(Path(root), folder))
+        ok = self.load_from_usb(silent=True, only=(Path(root), folder))
+        self.refresh_play_state()
+        return ok
+
+    def refresh_play_state(self):
+        """Đọc (chỉ đọc, không ghi) các file đang có trong PLAY của USB đang chọn để đánh dấu trạng thái từng bài."""
+        root = self.current_device() if hasattr(self, "dev_combo") else None
+        got = None
+        if root is not None:
+            try:
+                got = update.read_play_files(self.db, root / "PLAY")
+            except Exception:  # noqa: BLE001 - USB rút giữa chừng...
+                got = None
+        self._play_present, self._play_other = (got[0], got[1]) if got else (None, [])
+        self._relabel()
 
     def load_from_usb(self, ask=False, silent=False, only=None) -> bool:
         """Nạp danh sách xuất từ thư mục PLAY trên USB (nhận diện theo danh mục hoặc theo dung lượng + tên bài)."""
@@ -500,9 +535,10 @@ class MainWindow(QMainWindow):
                 return False
         for t in tracks:
             self.tcache[t.id] = t
+        self.refresh_play_state()
         self._set_items([t.id for t in tracks])
         self.after_change()
-        msg = f"Danh sách xuất = {len(tracks)} bài đang có trong {folder} trên USB."
+        msg = f"Danh sách xuất ={len(tracks)} bài đang có trong {folder} trên USB."
         if unmatched:
             msg += f" {unmatched} file trên USB không khớp nguồn nào trong thư viện nên không hiện (sẽ bị bỏ nếu cập nhật nhanh)."
             if not silent:
@@ -753,7 +789,6 @@ class MainWindow(QMainWindow):
     def _set_items(self, ids, select=()):
         self.list.blockSignals(True)
         self.list.clear()
-        from PySide6.QtWidgets import QListWidgetItem
         for i in ids:
             it = QListWidgetItem()
             it.setData(ID_ROLE, i)
@@ -764,7 +799,18 @@ class MainWindow(QMainWindow):
             self.list.item(r).setSelected(True)
         self._summary()
 
+    C_IN, C_NEW, C_EXTRA = "#5fd38d", "#f0b429", "#ff8a8a"
+
     def _relabel(self):
+        """Ghi lại chữ từng dòng và đánh dấu trạng thái so với thư mục PLAY của USB đang chọn:
+        ✓ đã có trong PLAY · ＋ có trong danh sách nhưng chưa xuất · (danh sách phụ bên dưới) có trong PLAY nhưng không nằm trong danh sách."""
+        from PySide6.QtGui import QBrush, QColor
+        pool: dict[str, list] = {}
+        known = self._play_present is not None
+        if known:
+            for f in self._play_present:
+                pool.setdefault(f["key"], []).append(f)
+        n_in = n_new = 0
         for r in range(self.list.count()):
             it = self.list.item(r)
             t = self.tcache.get(it.data(ID_ROLE))
@@ -772,8 +818,42 @@ class MainWindow(QMainWindow):
                 continue
             warn = "" if t.usable else "⚠ "
             who = f" — {t.artist}" if t.artist else ""
-            it.setText(f"{r + 1:>3}.  {warn}{t.shown_title}{who}   [{fmt_duration(t.duration) if t.duration else '—'}]")
-            it.setToolTip(f"{t.source_name}\n{t.inner}" + ("" if t.usable else "\nNguồn bị thiếu hoặc bài đã bị xóa khỏi nguồn"))
+            mark, tip, color = "", "", None
+            if known:
+                lst = pool.get(manifest.track_key(t))
+                if lst:
+                    lst.pop(0)
+                    mark, tip, color = "✓  ", "\nĐã có trong thư mục PLAY trên USB", self.C_IN
+                    n_in += 1
+                else:
+                    mark, tip, color = "＋  ", "\nChưa xuất: chưa có trong thư mục PLAY trên USB", self.C_NEW
+                    n_new += 1
+            it.setText(f"{r + 1:>3}.  {mark}{warn}{t.shown_title}{who}   [{fmt_duration(t.duration) if t.duration else '—'}]")
+            it.setToolTip(f"{t.source_name}\n{t.inner}" + ("" if t.usable else "\nNguồn bị thiếu hoặc bài đã bị xóa khỏi nguồn") + tip)
+            it.setForeground(QBrush(QColor(color)) if color else QBrush())
+        # bài có trong PLAY nhưng không nằm trong danh sách
+        extras = [f["name"] for lst in pool.values() for f in lst] + list(self._play_other) if known else []
+        extras.sort(key=str.lower)
+        self.extra_list.clear()
+        for name in extras:
+            it = QListWidgetItem(f"✗  {name}")
+            it.setForeground(QBrush(QColor(self.C_EXTRA)))
+            it.setToolTip("Có trong thư mục PLAY trên USB nhưng không nằm trong danh sách xuất bên trên.\n"
+                          "Xuất lại toàn bộ hoặc cập nhật nhanh sẽ bỏ file này; thư mục PLAY chưa bị thay đổi gì.")
+            self.extra_list.addItem(it)
+        self.extra_lbl.setVisible(bool(extras))
+        self.extra_list.setVisible(bool(extras))
+        if extras:
+            self.extra_lbl.setText(f"<b style='color:{self.C_EXTRA}'>✗ Có trong PLAY nhưng không nằm trong danh sách ({len(extras)})</b>")
+            self.extra_lbl.setTextFormat(Qt.RichText)
+        if known:
+            self.legend.setText(
+                f"<span style='color:{self.C_IN}'>✓ {n_in} đã có trong PLAY</span> &nbsp;·&nbsp; "
+                f"<span style='color:{self.C_NEW}'>＋ {n_new} chưa xuất</span> &nbsp;·&nbsp; "
+                f"<span style='color:{self.C_EXTRA}'>✗ {len(extras)} chỉ có trong PLAY</span>")
+        else:
+            self.legend.setText("Chọn USB có thư mục PLAY để xem bài nào đã xuất." if not self.current_device() else
+                                "USB này chưa có thư mục PLAY: tất cả bài trong danh sách sẽ được xuất mới.")
 
     def current_ids(self) -> list[int]:
         return [self.list.item(i).data(ID_ROLE) for i in range(self.list.count())]

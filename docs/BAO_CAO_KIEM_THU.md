@@ -2,7 +2,7 @@
 
 Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → sắp xếp → xuất USB" (theo thỏa thuận thu gọn).
 
-## Đã kiểm tra thành công (44 bài kiểm thử tự động + kiểm tra thủ công)
+## Đã kiểm tra thành công (45 bài kiểm thử tự động + kiểm tra thủ công)
 
 | Hạng mục | Kết quả |
 |---|---|
@@ -39,6 +39,7 @@ Bản 1.0.0 — phạm vi: luồng chính "thêm nguồn → chọn bài → s�
 | Cập nhật nhanh bị hủy hoặc lỗi ghi giữa chừng: các bài trên USB giữ nguyên | Đạt (mô phỏng) |
 | Cập nhật nhanh bị ngắt đúng lúc đổi tên: lần sau làm nốt theo nhật ký | Đạt (mô phỏng) |
 | Mở từ USB: tự nạp danh sách xuất từ nội dung `PLAY`; nút Lấy từ USB; hộp thoại xuất hiện lựa chọn cập nhật nhanh và chạy được | Đạt (USB giả lập bằng thư mục) |
+| Danh sách xuất đánh dấu ✓ đã có trong PLAY / ＋ chưa xuất / ✗ chỉ có trong PLAY (kể cả file lạ, PLAY cũ không danh mục); không ghi gì vào PLAY | Đạt (USB giả lập bằng thư mục; màu chỉ xem qua ảnh chụp ngầm) |
 | Hiển thị: dòng đang chọn nổi rõ ở danh sách xuất, bảng, cây (kiểm tra bằng ảnh chụp); cột Tên đủ rộng, Album và Nguồn ẩn mặc định | Đạt |
 | Bản zip và bản exe một file (onefile) chạy khi PATH chỉ có `System32`; selftest thoát mã 0; cửa sổ mở được (zip khoảng 4 giây, onefile khoảng 6 giây) | Đạt |
 | Nhận diện đuôi các định dạng yêu cầu (MP3, AAC, M4A, OGG, Opus, WMA, FLAC, ALAC, WAV, AIFF, PCM, DSD, AMR, MIDI, AC3, DTS…) | Đạt |
